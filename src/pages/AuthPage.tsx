@@ -88,10 +88,10 @@ export const AuthPage: React.FC = () => {
       <div className="mx-auto w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 sm:p-7 shadow-sm">
         <div className="flex items-center gap-3 mb-4">
           <img
-            src="/src/assets/images/hagelife_app_logo_1796496895169.jpg"
+            src="/assets/aistudio/hagelife-logo-v2_b8fb4db9.png"
             alt="HageLife"
             referrerPolicy="no-referrer"
-            className="h-11 w-11 rounded-xl object-cover ring-1 ring-[#16A37A]/35 shadow-sm shrink-0"
+            className="h-11 w-11 object-contain shrink-0"
           />
           <div className="min-w-0">
             <h1 className="font-display text-lg font-bold text-[#101827] dark:text-white leading-tight">{t.appName}</h1>

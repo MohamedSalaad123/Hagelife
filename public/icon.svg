@@ -1,29 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0D1726"/>
-      <stop offset="100%" stop-color="#0A1220"/>
-    </linearGradient>
-    <linearGradient id="emeraldGrad" x1="110" y1="120" x2="380" y2="410" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="55%" stop-color="#16A37A"/>
-      <stop offset="100%" stop-color="#0D9488"/>
-    </linearGradient>
-    <linearGradient id="goldGrad" x1="165" y1="130" x2="365" y2="365" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F6D57A"/>
-      <stop offset="55%" stop-color="#D6A84B"/>
-      <stop offset="100%" stop-color="#B7862E"/>
+    <linearGradient id="hageBg" x1="40" y1="40" x2="472" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11AC98"/>
+      <stop offset="100%" stop-color="#078466"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
-  <rect x="20" y="20" width="472" height="472" rx="94" stroke="#16A37A" stroke-opacity="0.28" stroke-width="5"/>
-  <!-- Crescent Moon (Faith, Life & Renewal) -->
-  <path d="M274 114C191 124 128 195 128 280C128 371 202 444 293 444C347 444 394 418 424 378C400 388 374 393 347 393C256 393 183 320 183 229C183 179 206 135 242 106C253 107 264 110 274 114Z" fill="url(#emeraldGrad)"/>
-  <!-- Compass 8-Point Star (Hage / Direction) -->
-  <path d="M286 146L305 221L380 240L305 259L286 334L267 259L192 240L267 221L286 146Z" fill="url(#goldGrad)"/>
-  <path d="M234 188L274 224L338 188L302 228L338 292L298 256L234 292L270 252L234 188Z" fill="url(#goldGrad)" fill-opacity="0.88"/>
-  <!-- Diagonal Guiding Compass Needle -->
-  <path d="M396 130L303 249L286 240L277 223L396 130Z" fill="#FDE68A"/>
-  <path d="M176 350L269 231L286 240L295 257L176 350Z" fill="#B7862E"/>
-  <circle cx="286" cy="240" r="11" fill="#0D1726"/>
+  <rect x="16" y="16" width="480" height="480" rx="124" fill="url(#hageBg)"/>
+  <!-- Left Pillar of H -->
+  <rect x="140" y="150" width="64" height="232" rx="32" fill="#FFFFFF"/>
+  <!-- Right Pillar of H -->
+  <rect x="308" y="214" width="64" height="168" rx="32" fill="#FFFFFF"/>
+  <!-- Crescent Moon -->
+  <path d="M324 108C299 116 286 142 294 167C302 192 329 205 354 197C369 192 380 180 385 166C374 172 361 173 349 167C331 159 323 138 331 120C333 115 337 111 341 107C335 106 329 107 324 108Z" fill="#FFD166"/>
+  <!-- Upward Growth Zigzag -->
+  <path d="M190 322L250 272L292 297L340 236" stroke="#FFD166" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

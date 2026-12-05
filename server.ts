@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { initDatabase } from './server/db.ts';
 import authRouter from './server/routes/auth.ts';
@@ -22,6 +23,7 @@ async function startServer() {
   await initDatabase();
 
   const app = express();
+  const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
 
@@ -64,15 +66,19 @@ async function startServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`MyLife server listening on http://0.0.0.0:${port}`);
+  httpServer.listen(port, '0.0.0.0', () => {
+    console.log(`HageLife server listening on http://0.0.0.0:${port}`);
   });
 }
 
