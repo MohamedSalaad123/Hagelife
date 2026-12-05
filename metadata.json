@@ -1,0 +1,6 @@
+{
+  "name": "MyLife – Personal Life & Money Manager",
+  "description": "Private personal management system for finances (USD & SOS), Islamic worship & Tasbih, daily tasks, habits, goals, health, fitness, and nutrition.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

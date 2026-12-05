@@ -1,0 +1,593 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Database,
+  Download,
+  LogOut,
+  Phone,
+  Shield,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { CountryCodeSelect } from '../components/CountryCodeSelect.tsx';
+import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { useApp } from '../context/AppContext.tsx';
+import { apiRequest, downloadAuthorizedFile } from '../lib/api.ts';
+import {
+  combinePhoneWithDialCode,
+  formatCountryDisplay,
+  getDialCodeFromCountry,
+  splitPhoneWithDialCode,
+} from '../lib/countries.ts';
+import { CURRENCY_OPTIONS, GLOBAL_TIMEZONES, getTodayMogadishu } from '../lib/format.ts';
+import type { CurrencyCode, LanguageCode, ThemeMode } from '../types/index.ts';
+
+const AVATAR_COLORS = ['#16A37A', '#D6A84B', '#2563EB', '#7C3AED', '#DB2777', '#0D9488'];
+
+export const SettingsPage: React.FC = () => {
+  const { user, settings, dbMode, t, updateSettings, refreshSession, logout } = useApp();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [rateInput, setRateInput] = useState(String(settings.exchangeRateSosPerUsd));
+  const [tasbihTarget, setTasbihTarget] = useState(String(settings.dailyTasbihTarget));
+  const [quranGoal, setQuranGoal] = useState(String(settings.dailyQuranGoalPages));
+  const [waterGoal, setWaterGoal] = useState(String(settings.dailyWaterGoalMl));
+
+  const initialPhoneSplit = splitPhoneWithDialCode(user?.phone, user?.country);
+  const [profileForm, setProfileForm] = useState({
+    name: user?.name || '',
+    email: user?.email || '',
+    country: formatCountryDisplay(user?.country) || '',
+    localPhone: initialPhoneSplit.localNumber,
+    timezone: user?.timezone || settings.timezone || 'Africa/Mogadishu',
+    bio: user?.bio || '',
+    avatarColor: user?.avatarColor || '#16A37A',
+  });
+
+  useEffect(() => {
+    if (user) {
+      const split = splitPhoneWithDialCode(user.phone, user.country);
+      setProfileForm({
+        name: user.name || '',
+        email: user.email || '',
+        country: formatCountryDisplay(user.country) || '',
+        localPhone: split.localNumber,
+        timezone: user.timezone || settings.timezone || 'Africa/Mogadishu',
+        bio: user.bio || '',
+        avatarColor: user.avatarColor || '#16A37A',
+      });
+    }
+  }, [user, settings.timezone]);
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
+
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDemo, setConfirmDemo] = useState(false);
+
+  const timezoneChoices = GLOBAL_TIMEZONES.includes(profileForm.timezone)
+    ? GLOBAL_TIMEZONES
+    : [profileForm.timezone, ...GLOBAL_TIMEZONES];
+
+  const showStatus = (msg: string) => {
+    setError(null);
+    setMessage(msg);
+    setTimeout(() => setMessage(null), 4000);
+  };
+
+  const handleSaveTargets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await updateSettings({
+        exchangeRateSosPerUsd: Number(rateInput) || 27000,
+        dailyTasbihTarget: Number(tasbihTarget) || 100,
+        dailyQuranGoalPages: Number(quranGoal) || 4,
+        dailyWaterGoalMl: Number(waterGoal) || 2500,
+      });
+      showStatus(t.common.success);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const profileDialCode = getDialCodeFromCountry(profileForm.country);
+
+  const handleUpdateProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const formattedPhone = combinePhoneWithDialCode(profileDialCode, profileForm.localPhone);
+      await apiRequest('/api/auth/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: profileForm.name,
+          email: profileForm.email,
+          country: profileForm.country,
+          phone: formattedPhone,
+          timezone: profileForm.timezone,
+          bio: profileForm.bio,
+          avatarColor: profileForm.avatarColor,
+        }),
+      });
+      await refreshSession();
+      showStatus(t.common.success);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/auth/password', {
+        method: 'PUT',
+        body: JSON.stringify(pwForm),
+      });
+      setPwForm({ currentPassword: '', newPassword: '' });
+      showStatus('Password updated successfully');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      await apiRequest('/api/settings/restore', {
+        method: 'POST',
+        body: JSON.stringify(parsed),
+      });
+      await refreshSession();
+      showStatus('Backup restored successfully');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleLoadDemo = async () => {
+    setConfirmDemo(false);
+    try {
+      await apiRequest('/api/settings/demo', { method: 'POST' });
+      showStatus('Sample demo data loaded');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleClearData = async () => {
+    setConfirmClear(false);
+    try {
+      await apiRequest('/api/settings/reset-data', { method: 'DELETE' });
+      showStatus('All records cleared');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#101827] dark:text-white">
+          {t.settings.title}
+        </h1>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          {t.settings.subtitle} · {dbMode === 'mongodb' ? 'MongoDB Atlas' : 'Local Persistent Store'}
+        </p>
+      </div>
+
+      {message && (
+        <div className="rounded-xl border border-[#16A37A]/30 bg-[#16A37A]/10 px-4 py-3 text-sm font-medium text-[#16A37A]">
+          {message}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Profile & Security */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 space-y-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div
+                className="h-11 w-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                style={{ backgroundColor: profileForm.avatarColor }}
+              >
+                {(profileForm.name || 'U').slice(0, 2).toUpperCase()}
+              </div>
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+                  {t.settings.profileSection}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {[formatCountryDisplay(profileForm.country) || profileForm.timezone, combinePhoneWithDialCode(profileDialCode, profileForm.localPhone)].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+            </div>
+            <Shield className="h-4.5 w-4.5 text-[#16A37A]" />
+          </div>
+
+          <form onSubmit={handleUpdateProfile} className="space-y-3">
+            <div className="flex items-center gap-2">
+              {AVATAR_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  onClick={() => setProfileForm({ ...profileForm, avatarColor: color })}
+                  className={`h-7 w-7 rounded-full transition-transform ${
+                    profileForm.avatarColor === color ? 'ring-2 ring-offset-2 ring-[#16A37A] scale-110' : ''
+                  }`}
+                  style={{ backgroundColor: color }}
+                  aria-label={`Select color ${color}`}
+                />
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  {t.auth.fullName}
+                </label>
+                <input
+                  required
+                  placeholder={t.auth.fullName}
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  {t.auth.email}
+                </label>
+                <input
+                  required
+                  type="email"
+                  placeholder={t.auth.email}
+                  value={profileForm.email}
+                  onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  <span>{t.auth.country}</span>
+                  <span className="font-mono text-[11px] font-semibold text-[#16A37A] truncate">
+                    {formatCountryDisplay(profileForm.country) || '+252 — Somalia'}
+                  </span>
+                </label>
+                <CountryCodeSelect
+                  compact
+                  value={profileForm.country}
+                  searchPlaceholder={t.auth.countrySearch}
+                  onChange={(val, item) => {
+                    setProfileForm((prev) => ({
+                      ...prev,
+                      country: val,
+                      timezone: item?.defaultTimezone || prev.timezone,
+                    }));
+                  }}
+                />
+              </div>
+              <div>
+                <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  <span>{t.auth.phone}</span>
+                  <span className="font-mono text-[11px] text-slate-400 truncate">
+                    {combinePhoneWithDialCode(profileDialCode, profileForm.localPhone) || profileDialCode}
+                  </span>
+                </label>
+                <div className="flex items-stretch rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] focus-within:ring-2 focus-within:ring-[#16A37A] overflow-hidden">
+                  <div className="flex items-center gap-1.5 pl-3 pr-2.5 border-r border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#1B2638]/60 text-xs font-mono font-semibold text-[#16A37A] shrink-0">
+                    <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <span>{profileDialCode}</span>
+                  </div>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={profileForm.localPhone}
+                    onChange={(e) => setProfileForm({ ...profileForm, localPhone: e.target.value })}
+                    placeholder={t.auth.phonePlaceholder}
+                    className="w-full min-h-[42px] bg-transparent px-3 text-sm text-[#101827] dark:text-white focus:outline-none tabular-nums"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  {t.auth.timezone}
+                </label>
+                <select
+                  value={profileForm.timezone}
+                  onChange={(e) => setProfileForm({ ...profileForm, timezone: e.target.value })}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+                >
+                  {timezoneChoices.map((tz) => (
+                    <option key={tz} value={tz}>{tz}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                {t.auth.bio}
+              </label>
+              <textarea
+                rows={2}
+                placeholder={t.auth.bio}
+                value={profileForm.bio}
+                onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] p-3 text-sm"
+              />
+            </div>
+            <button type="submit" className="min-h-[40px] rounded-xl bg-[#16A37A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#138a67]">
+              {t.settings.updateProfile}
+            </button>
+          </form>
+
+          <form onSubmit={handleChangePassword} className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <input
+              required
+              type="password"
+              placeholder={t.settings.currentPassword}
+              value={pwForm.currentPassword}
+              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+              className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+            />
+            <input
+              required
+              minLength={8}
+              type="password"
+              placeholder={t.settings.newPassword}
+              value={pwForm.newPassword}
+              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+              className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+            />
+            <button type="submit" className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">
+              {t.settings.changePassword}
+            </button>
+          </form>
+        </div>
+
+        {/* Appearance, Language & Mobile Install */}
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 space-y-5">
+            <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+              {t.settings.appearance}
+            </h2>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                {t.settings.language}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['en', 'so'] as LanguageCode[]).map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => updateSettings({ language: lang })}
+                    className={`min-h-[42px] rounded-xl border text-sm font-semibold transition-colors ${
+                      settings.language === lang
+                        ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {lang === 'en' ? 'English' : 'Af-Soomaali'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                {t.settings.theme}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['dark', 'light'] as ThemeMode[]).map((th) => (
+                  <button
+                    key={th}
+                    type="button"
+                    onClick={() => updateSettings({ theme: th })}
+                    className={`min-h-[42px] rounded-xl border text-sm font-semibold transition-colors ${
+                      settings.theme === th
+                        ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {th === 'dark' ? t.settings.dark : t.settings.light}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                {t.settings.preferredCurrency}
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {CURRENCY_OPTIONS.map((cur) => (
+                  <button
+                    key={cur}
+                    type="button"
+                    onClick={() => updateSettings({ preferredCurrency: cur as CurrencyCode })}
+                    className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                      settings.preferredCurrency === cur
+                        ? 'border-[#D6A84B] bg-[#D6A84B]/15 text-[#D6A84B]'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {cur}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 space-y-3">
+            <div className="flex items-center gap-2">
+              <Smartphone className="h-4.5 w-4.5 text-[#16A37A]" />
+              <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+                Android (Play Store) &amp; iOS (App Store)
+              </h2>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              MyLife includes Capacitor configuration (<code className="font-mono">capacitor.config.json</code>), PWA manifest, and Digital Asset Links (<code className="font-mono">.well-known/assetlinks.json</code>) for Google Play Store and Apple App Store packaging. See <code className="font-mono">STORE_PUBLISHING.md</code> for build &amp; store submission commands.
+            </p>
+            <PWAInstallButton />
+          </div>
+        </div>
+
+        {/* Currency Exchange & Daily Targets */}
+        <form onSubmit={handleSaveTargets} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 space-y-4">
+          <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+            {t.settings.currencySection}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">{t.settings.exchangeRate}</label>
+              <input
+                type="number"
+                min="1"
+                value={rateInput}
+                onChange={(e) => setRateInput(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">{t.worship.dailyTarget} (Tasbih)</label>
+              <input
+                type="number"
+                min="1"
+                value={tasbihTarget}
+                onChange={(e) => setTasbihTarget(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">{t.worship.quranGoal} (pages)</label>
+              <input
+                type="number"
+                min="1"
+                value={quranGoal}
+                onChange={(e) => setQuranGoal(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">Daily Water Goal (ml)</label>
+              <input
+                type="number"
+                min="250"
+                step="250"
+                value={waterGoal}
+                onChange={(e) => setWaterGoal(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono"
+              />
+            </div>
+          </div>
+          <button type="submit" className="min-h-[44px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] px-5 py-2 text-sm font-semibold text-white">
+            {t.common.save}
+          </button>
+        </form>
+
+        {/* Backup, Export, Demo Mode & Logout */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Database className="h-4.5 w-4.5 text-[#D6A84B]" />
+            <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+              {t.settings.dataSection}
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => downloadAuthorizedFile('/api/settings/backup', `mylife-backup-${getTodayMogadishu(settings.timezone)}.json`)}
+              className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Download className="h-4 w-4 text-[#16A37A]" />
+              <span>{t.settings.downloadBackup}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Upload className="h-4 w-4 text-[#D6A84B]" />
+              <span>{t.settings.restoreBackup}</span>
+            </button>
+            <input ref={fileInputRef} type="file" accept=".json,application/json" onChange={handleRestoreFile} className="hidden" />
+
+            <button
+              type="button"
+              onClick={() => downloadAuthorizedFile('/api/reports/export.csv', `mylife-finance-${getTodayMogadishu(settings.timezone)}.csv`)}
+              className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Download className="h-4 w-4 text-[#16A37A]" />
+              <span>{t.settings.exportCsv}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setConfirmDemo(true)}
+              className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-[#D6A84B]/50 bg-[#D6A84B]/10 px-3 text-xs font-semibold text-[#D6A84B]"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>{t.settings.loadDemoData}</span>
+            </button>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              className="min-h-[40px] flex items-center gap-1.5 rounded-xl border border-red-500/30 px-3.5 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t.settings.clearAllData}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={logout}
+              className="min-h-[40px] flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{t.settings.logout}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmDemo}
+        title={t.settings.loadDemoData}
+        message="This will replace your current records with sample demo data across all modules."
+        confirmLabel={t.common.confirm}
+        cancelLabel={t.common.cancel}
+        onConfirm={handleLoadDemo}
+        onCancel={() => setConfirmDemo(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmClear}
+        title={t.settings.clearAllData}
+        message="This will permanently delete all financial, worship, life, and health records while keeping your account."
+        confirmLabel={t.common.delete}
+        cancelLabel={t.common.cancel}
+        destructive
+        onConfirm={handleClearData}
+        onCancel={() => setConfirmClear(false)}
+      />
+    </div>
+  );
+};
