@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'MyLife – Personal Life & Money Manager',
-          short_name: 'MyLife',
+          name: 'HageLife – Personal Life & Money Manager',
+          short_name: 'HageLife',
           description: 'Manage personal finances (USD & SOS), Islamic worship & Tasbih, daily tasks, habits, health, and goals.',
           theme_color: '#16A37A',
           background_color: '#101827',

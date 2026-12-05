@@ -2,7 +2,7 @@ import type { LanguageCode } from '../types/index.ts';
 
 export const translations = {
   en: {
-    appName: 'MyLife',
+    appName: 'HageLife',
     appSubtitle: 'Personal Life & Money Manager',
     nav: {
       dashboard: 'Dashboard',
@@ -15,8 +15,8 @@ export const translations = {
     },
     auth: {
       createTitle: 'Create Your Personal Profile',
-      createSubtitle: 'Use MyLife from anywhere in the world. Your finances, worship, tasks, and health stay private to your own account.',
-      loginTitle: 'Sign In to MyLife',
+      createSubtitle: 'Use HageLife from anywhere in the world. Your finances, worship, tasks, and health stay private to your own account.',
+      loginTitle: 'Sign In to HageLife',
       loginSubtitle: 'Access your personal finances, worship tracker, daily life, and health dashboard.',
       fullName: 'Full Name',
       email: 'Email Address',
@@ -203,7 +203,7 @@ export const translations = {
       loadDemoData: 'Load Sample Demo Data',
       clearAllData: 'Clear All Records',
       logout: 'Log Out',
-      installApp: 'Install MyLife App',
+      installApp: 'Install HageLife App',
     },
     common: {
       confirm: 'Confirm',
@@ -217,7 +217,7 @@ export const translations = {
     },
   },
   so: {
-    appName: 'MyLife',
+    appName: 'HageLife',
     appSubtitle: 'Maamulaha Nolosha & Lacagta',
     nav: {
       dashboard: 'Bogga Hore',
@@ -230,8 +230,8 @@ export const translations = {
     },
     auth: {
       createTitle: 'Samee Profile-kaaga Gaarka ah',
-      createSubtitle: 'Ka isticmaal MyLife meel kasta oo aad joogto dunida. Maaliyaddaada, cibaadadaada, iyo caafimaadkaagu waa kuwo adiga kuu gaar ah.',
-      loginTitle: 'Gal Akoonkaaga MyLife',
+      createSubtitle: 'Ka isticmaal HageLife meel kasta oo aad joogto dunida. Maaliyaddaada, cibaadadaada, iyo caafimaadkaagu waa kuwo adiga kuu gaar ah.',
+      loginTitle: 'Gal Akoonkaaga HageLife',
       loginSubtitle: 'Soo gal si aad u maamusho maaliyaddaada, cibaadadaada, hawlahaaga, iyo caafimaadkaaga.',
       fullName: 'Magaca Buuxa',
       email: 'Cinwaanka Email-ka',
@@ -418,7 +418,7 @@ export const translations = {
       loadDemoData: 'Soo Ror Xog Tusaale ah',
       clearAllData: 'Tirtir Dhammaan Xogta',
       logout: 'Ka Bax Akoonka',
-      installApp: 'Ku Rakib MyLife App',
+      installApp: 'Ku Rakib HageLife App',
     },
     common: {
       confirm: 'Xaqiiji',

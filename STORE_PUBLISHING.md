@@ -1,6 +1,6 @@
-# Publishing MyLife to Google Play Store & Apple App Store
+# Publishing HageLife to Google Play Store & Apple App Store
 
-MyLife is built as an installable PWA **and** includes `capacitor.config.json` + `.well-known` verification files so you can package and publish it to both **Google Play Store** and **Apple App Store**.
+HageLife is built as an installable PWA **and** includes `capacitor.config.json` + `.well-known` verification files so you can package and publish it to both **Google Play Store** and **Apple App Store**.
 
 ---
 
@@ -18,7 +18,7 @@ MyLife is built as an installable PWA **and** includes `capacitor.config.json` +
 Capacitor wraps your built React app (`dist/`) into real native Android (`.aab`) and iOS (`.ipa`) apps.
 
 1. Point Capacitor at your deployed live API server in `capacitor.config.json` (or configure `VITE_API_URL` / server URL if splitting frontend/backend):
-   - Keep `"url": "https://your-mylife-domain.onrender.com"` inside `server` in `capacitor.config.json` if you want instant updates + live backend APIs, **or** bundle `dist/` locally.
+   - Keep `"url": "https://your-hagelife-domain.onrender.com"` inside `server` in `capacitor.config.json` if you want instant updates + live backend APIs, **or** bundle `dist/` locally.
 2. Install Capacitor platforms locally:
    ```bash
    npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/ios
@@ -41,9 +41,9 @@ Capacitor wraps your built React app (`dist/`) into real native Android (`.aab`)
 
 ## 3. Option B: Fast Google Play Store Release via TWA (Bubblewrap / PWABuilder)
 
-Because MyLife already passes Web App Manifest & Service Worker installability checks:
+Because HageLife already passes Web App Manifest & Service Worker installability checks:
 
-1. Deploy MyLife to your HTTPS Render URL.
+1. Deploy HageLife to your HTTPS Render URL.
 2. Visit [PWABuilder.com](https://www.pwabuilder.com) (or use `@bubblewrap/cli`), enter your URL, and download the signed Android `.aab` package.
 3. Copy your Play Console App Signing SHA-256 fingerprint into `public/.well-known/assetlinks.json` and redeploy so the Chrome address bar is hidden completely.
 4. Upload the `.aab` to Google Play Console.

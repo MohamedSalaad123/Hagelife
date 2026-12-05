@@ -38,7 +38,12 @@ export const Layout: React.FC = () => {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-64 lg:flex-col border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#1B2638]">
         <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-200 dark:border-slate-800/80">
-          <img src="/icon.svg" alt="MyLife" className="h-9 w-9 rounded-xl shrink-0" />
+          <img
+            src="/src/assets/images/hagelife_app_logo_1796496895169.jpg"
+            alt="HageLife"
+            referrerPolicy="no-referrer"
+            className="h-9 w-9 rounded-xl object-cover ring-1 ring-[#16A37A]/35 shadow-sm shrink-0"
+          />
           <div className="min-w-0">
             <div className="font-display text-lg font-bold tracking-tight text-[#101827] dark:text-white leading-tight truncate">
               {t.appName}
@@ -128,7 +133,12 @@ export const Layout: React.FC = () => {
       {/* Mobile Compact Header */}
       <header className="lg:hidden sticky top-0 z-30 h-[52px] flex items-center justify-between gap-4 px-4 border-b border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-[#1B2638]/90 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
-          <img src="/icon.svg" alt="MyLife" className="h-7 w-7 rounded-lg shrink-0" />
+          <img
+            src="/src/assets/images/hagelife_app_logo_1796496895169.jpg"
+            alt="HageLife"
+            referrerPolicy="no-referrer"
+            className="h-7 w-7 rounded-lg object-cover ring-1 ring-[#16A37A]/35 shadow-sm shrink-0"
+          />
           <span className="font-display text-base font-bold tracking-tight text-[#101827] dark:text-white whitespace-nowrap shrink-0">
             {t.appName}
           </span>

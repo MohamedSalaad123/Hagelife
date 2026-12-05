@@ -1,6 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#101827"/>
-  <rect x="28" y="28" width="456" height="456" rx="88" stroke="#16A37A" stroke-opacity="0.35" stroke-width="6"/>
-  <path d="M276 116C202 126 146 190 146 266C146 348 212 414 294 414C341 414 383 392 410 358C389 366 366 370 342 370C260 370 194 304 194 222C194 176 215 135 248 108C257 109 267 112 276 116Z" fill="#16A37A"/>
-  <path d="M328 164L344 202L384 206L354 233L363 272L328 251L293 272L302 233L272 206L312 202L328 164Z" fill="#D6A84B"/>
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D1726"/>
+      <stop offset="100%" stop-color="#0A1220"/>
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="110" y1="120" x2="380" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#16A37A"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="165" y1="130" x2="365" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6D57A"/>
+      <stop offset="55%" stop-color="#D6A84B"/>
+      <stop offset="100%" stop-color="#B7862E"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <rect x="20" y="20" width="472" height="472" rx="94" stroke="#16A37A" stroke-opacity="0.28" stroke-width="5"/>
+  <!-- Crescent Moon (Faith, Life & Renewal) -->
+  <path d="M274 114C191 124 128 195 128 280C128 371 202 444 293 444C347 444 394 418 424 378C400 388 374 393 347 393C256 393 183 320 183 229C183 179 206 135 242 106C253 107 264 110 274 114Z" fill="url(#emeraldGrad)"/>
+  <!-- Compass 8-Point Star (Hage / Direction) -->
+  <path d="M286 146L305 221L380 240L305 259L286 334L267 259L192 240L267 221L286 146Z" fill="url(#goldGrad)"/>
+  <path d="M234 188L274 224L338 188L302 228L338 292L298 256L234 292L270 252L234 188Z" fill="url(#goldGrad)" fill-opacity="0.88"/>
+  <!-- Diagonal Guiding Compass Needle -->
+  <path d="M396 130L303 249L286 240L277 223L396 130Z" fill="#FDE68A"/>
+  <path d="M176 350L269 231L286 240L295 257L176 350Z" fill="#B7862E"/>
+  <circle cx="286" cy="240" r="11" fill="#0D1726"/>
 </svg>

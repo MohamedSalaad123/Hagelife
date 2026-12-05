@@ -3,7 +3,7 @@
     "apps": [],
     "details": [
       {
-        "appIDs": ["REPLACE_TEAM_ID.com.mylife.manager"],
+        "appIDs": ["REPLACE_TEAM_ID.com.hagelife.manager"],
         "components": [
           { "/": "/*" }
         ]

@@ -439,7 +439,7 @@ export const SettingsPage: React.FC = () => {
               </h2>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              MyLife includes Capacitor configuration (<code className="font-mono">capacitor.config.json</code>), PWA manifest, and Digital Asset Links (<code className="font-mono">.well-known/assetlinks.json</code>) for Google Play Store and Apple App Store packaging. See <code className="font-mono">STORE_PUBLISHING.md</code> for build &amp; store submission commands.
+              HageLife includes Capacitor configuration (<code className="font-mono">capacitor.config.json</code>), PWA manifest, and Digital Asset Links (<code className="font-mono">.well-known/assetlinks.json</code>) for Google Play Store and Apple App Store packaging. See <code className="font-mono">STORE_PUBLISHING.md</code> for build &amp; store submission commands.
             </p>
             <PWAInstallButton />
           </div>

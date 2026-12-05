@@ -44,7 +44,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         {showIOSGuide && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
             <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 shadow-xl">
-              <h3 className="text-base font-semibold text-[#101827] dark:text-white">Install MyLife on iPhone / iPad</h3>
+              <h3 className="text-base font-semibold text-[#101827] dark:text-white">Install HageLife on iPhone / iPad</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 1. Tap the <strong>Share</strong> button in Safari.<br />
                 2. Scroll down and select <strong>Add to Home Screen</strong>.

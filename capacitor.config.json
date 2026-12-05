@@ -1,6 +1,6 @@
 {
-  "appId": "com.mylife.manager",
-  "appName": "MyLife",
+  "appId": "com.hagelife.manager",
+  "appName": "HageLife",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {
