@@ -3,6 +3,7 @@ import { db } from '../db.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import type { NotificationPreferences } from '../models/schemas.ts';
 import { ensureUserDefaults } from './auth.ts';
+import { computePrayerTimesForDate } from '../utils/prayerTimes.ts';
 import { getMogadishuDate, isValidDateStr, resolveTimezone } from '../utils/timezone.ts';
 import { asEnum, asRequiredString, asString, sanitizePlainObject } from '../utils/validate.ts';
 
@@ -138,16 +139,40 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       }
     }
 
-    // 2. Worship notifications
+    // 2. Worship & Adhan prayer-time notifications
     if (prefs.worship) {
       const todayPrayer = prayers.find((p) => p.date === today);
       const prayerNames = [
-        { key: 'fajr' as const, en: 'Fajr', so: 'Subax' },
-        { key: 'dhuhr' as const, en: 'Dhuhr', so: 'Duhur' },
-        { key: 'asr' as const, en: 'Asr', so: 'Casar' },
-        { key: 'maghrib' as const, en: 'Maghrib', so: 'Maqrib' },
-        { key: 'isha' as const, en: 'Isha', so: 'Cishe' },
+        { key: 'fajr' as const, en: 'Fajr', so: 'Subax', ar: 'الفجر' },
+        { key: 'dhuhr' as const, en: 'Dhuhr', so: 'Duhur', ar: 'الظهر' },
+        { key: 'asr' as const, en: 'Asr', so: 'Casar', ar: 'العصر' },
+        { key: 'maghrib' as const, en: 'Maghrib', so: 'Maqrib', ar: 'المغرب' },
+        { key: 'isha' as const, en: 'Isha', so: 'Cishe', ar: 'العشاء' },
       ];
+
+      const adhanEnabled = settings?.adhanPrefs?.enabled !== false;
+      if (adhanEnabled) {
+        const schedule = computePrayerTimesForDate(today, tz, settings?.prayerLocation);
+        for (const p of prayerNames) {
+          const prayerAdhanOn = settings?.adhanPrefs?.[p.key] !== false;
+          const prayerTime = schedule.times[p.key];
+          if (prayerAdhanOn && prayerTime <= currentTime && !todayPrayer?.[p.key]) {
+            pushItem({
+              id: `${today}:worship:adhan:${p.key}`,
+              category: 'worship',
+              priority: 'high',
+              titleEn: `Adhan · ${p.en} Prayer Time (${prayerTime})`,
+              titleSo: `Aadaan · Xilligii Salaadda ${p.so} (${prayerTime})`,
+              messageEn: `Hayya 'ala-s-Salah — ${schedule.location.city} · Tap to mark prayer completed.`,
+              messageSo: `Allahu Akbar — Waqtigii salaadda ${p.so} (${schedule.location.city}) waa soo galay.`,
+              actionPath: '/worship?tab=prayers',
+              createdAt: `${today}T${prayerTime}:00`,
+              source: 'smart',
+            });
+          }
+        }
+      }
+
       const remainingPrayers = prayerNames.filter((p) => !todayPrayer?.[p.key]);
       if (remainingPrayers.length > 0) {
         pushItem({
@@ -158,7 +183,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
           titleSo: `${remainingPrayers.length} saladood ayaa maanta kuu dhiman`,
           messageEn: `Pending: ${remainingPrayers.map((p) => p.en).join(', ')}`,
           messageSo: `Kuwa dhiman: ${remainingPrayers.map((p) => p.so).join(', ')}`,
-          actionPath: '/worship',
+          actionPath: '/worship?tab=prayers',
           createdAt: `${today}T06:00:00`,
           source: 'smart',
         });

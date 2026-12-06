@@ -10,6 +10,7 @@ import {
   type AuthRequest,
 } from '../middleware/auth.ts';
 import type { CurrencyCode, UserDoc } from '../models/schemas.ts';
+import { defaultPrayerLocationForTimezone } from '../utils/prayerTimes.ts';
 import { resolveTimezone } from '../utils/timezone.ts';
 import { asCurrency, asRequiredString, asString, sanitizePlainObject } from '../utils/validate.ts';
 
@@ -105,6 +106,7 @@ function serializeUser(user: UserDoc) {
     country: user.country || '',
     phone: user.phone || '',
     phoneVerified: Boolean(user.phoneVerified),
+    hasAppPin: Boolean(user.appPinHash),
     bio: user.bio || '',
     timezone: resolveTimezone(user.timezone),
     avatarColor: user.avatarColor || '#16A37A',
@@ -145,8 +147,22 @@ export async function ensureUserDefaults(
         health: true,
         waterIntervalHours: 2,
       },
+      prayerLocation: defaultPrayerLocationForTimezone(tz),
+      adhanPrefs: {
+        enabled: true,
+        soundEnabled: true,
+        tone: 'hijaz',
+        volume: 0.85,
+        fajr: true,
+        dhuhr: true,
+        asr: true,
+        maghrib: true,
+        isha: true,
+      },
       readNotificationKeys: [],
       dismissedNotificationKeys: [],
+      autoLockOnLeave: true,
+      autoLockMode: 'lock',
       updatedAt: new Date().toISOString(),
     });
   }
@@ -536,6 +552,77 @@ router.put('/password', requireAuth, async (req: AuthRequest, res: Response) => 
     const passwordHash = await bcrypt.hash(newPassword, 12);
     await db.updateById('Users', user._id, null, { passwordHash });
     res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/unlock', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{ credential?: string }>(req.body);
+    const credential = asString(body.credential, 128);
+    if (!credential) {
+      res.status(400).json({ error: 'Password or PIN is required to unlock' });
+      return;
+    }
+
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    let ok = false;
+    if (user.appPinHash && /^\d{4,6}$/.test(credential)) {
+      ok = await bcrypt.compare(credential, user.appPinHash);
+    }
+    if (!ok) {
+      ok = await bcrypt.compare(credential, user.passwordHash);
+    }
+
+    if (!ok) {
+      res.status(401).json({ error: 'Incorrect PIN or password' });
+      return;
+    }
+
+    res.json({ ok: true, user: serializeUser(user) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.put('/app-pin', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{ pin?: string; currentPassword?: string }>(req.body);
+    const pin = asString(body.pin, 10).trim();
+    const currentPassword = asString(body.currentPassword, 128);
+
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const pwValid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!pwValid) {
+      res.status(401).json({ error: 'Current account password is required' });
+      return;
+    }
+
+    if (!pin) {
+      const updated = await db.updateById('Users', user._id, null, { appPinHash: '' });
+      res.json({ ok: true, user: serializeUser(updated || user) });
+      return;
+    }
+
+    if (!/^\d{4,6}$/.test(pin)) {
+      res.status(400).json({ error: 'App PIN must be 4 to 6 digits' });
+      return;
+    }
+
+    const appPinHash = await bcrypt.hash(pin, 10);
+    const updated = await db.updateById('Users', user._id, null, { appPinHash });
+    res.json({ ok: true, user: serializeUser(updated || user) });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

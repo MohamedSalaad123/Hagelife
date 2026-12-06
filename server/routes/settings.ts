@@ -2,11 +2,13 @@ import { Router, type Response } from 'express';
 import { db, type CollectionName } from '../db.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { ensureUserDefaults } from './auth.ts';
+import { defaultPrayerLocationForTimezone } from '../utils/prayerTimes.ts';
 import { getMogadishuDate, getPastDatesMogadishu, resolveTimezone } from '../utils/timezone.ts';
 import {
   asCurrency,
   asEnum,
   asPositiveNumber,
+  asString,
   sanitizePlainObject,
 } from '../utils/validate.ts';
 
@@ -67,6 +69,59 @@ router.put('/', async (req: AuthRequest, res: Response) => {
     if (body.targetWeightKg !== undefined) updates.targetWeightKg = asPositiveNumber(body.targetWeightKg, 'Target weight');
     if (body.heightCm !== undefined) updates.heightCm = asPositiveNumber(body.heightCm, 'Height');
     if (typeof body.vibrationEnabled === 'boolean') updates.vibrationEnabled = body.vibrationEnabled;
+    if (typeof body.autoLockOnLeave === 'boolean') updates.autoLockOnLeave = body.autoLockOnLeave;
+    if (body.autoLockMode !== undefined) {
+      updates.autoLockMode = asEnum(body.autoLockMode, ['lock', 'logout'] as const, 'autoLockMode');
+    }
+    if (body.prayerLocation && typeof body.prayerLocation === 'object') {
+      const loc = sanitizePlainObject<Record<string, unknown>>(body.prayerLocation);
+      const fallback = settings.prayerLocation || defaultPrayerLocationForTimezone(settings.timezone);
+      const lat = Number(loc.latitude);
+      const lng = Number(loc.longitude);
+      updates.prayerLocation = {
+        city: loc.city !== undefined ? asString(loc.city, 80) || fallback.city : fallback.city,
+        latitude: Number.isFinite(lat) ? Math.max(-90, Math.min(90, lat)) : fallback.latitude,
+        longitude: Number.isFinite(lng) ? Math.max(-180, Math.min(180, lng)) : fallback.longitude,
+        method:
+          loc.method !== undefined
+            ? asEnum(
+                loc.method,
+                ['MWL', 'UmmAlQura', 'Egyptian', 'Karachi', 'ISNA', 'Moonsighting'] as const,
+                'method'
+              )
+            : fallback.method,
+      };
+    }
+    if (body.adhanPrefs && typeof body.adhanPrefs === 'object') {
+      const rawAdhan = sanitizePlainObject<Record<string, unknown>>(body.adhanPrefs);
+      const prev = settings.adhanPrefs || {
+        enabled: true,
+        soundEnabled: true,
+        tone: 'hijaz' as const,
+        volume: 0.85,
+        fajr: true,
+        dhuhr: true,
+        asr: true,
+        maghrib: true,
+        isha: true,
+      };
+      const vol = Number(rawAdhan.volume);
+      updates.adhanPrefs = {
+        enabled: typeof rawAdhan.enabled === 'boolean' ? rawAdhan.enabled : prev.enabled,
+        soundEnabled:
+          typeof rawAdhan.soundEnabled === 'boolean' ? rawAdhan.soundEnabled : prev.soundEnabled,
+        tone:
+          rawAdhan.tone !== undefined
+            ? asEnum(rawAdhan.tone, ['hijaz', 'fajr', 'takbir', 'custom'] as const, 'tone')
+            : prev.tone,
+        volume: Number.isFinite(vol) ? Math.max(0.05, Math.min(1, vol)) : prev.volume,
+        fajr: typeof rawAdhan.fajr === 'boolean' ? rawAdhan.fajr : prev.fajr,
+        dhuhr: typeof rawAdhan.dhuhr === 'boolean' ? rawAdhan.dhuhr : prev.dhuhr,
+        asr: typeof rawAdhan.asr === 'boolean' ? rawAdhan.asr : prev.asr,
+        maghrib: typeof rawAdhan.maghrib === 'boolean' ? rawAdhan.maghrib : prev.maghrib,
+        isha: typeof rawAdhan.isha === 'boolean' ? rawAdhan.isha : prev.isha,
+      };
+    }
 
     const updated = await db.updateById('Settings', settings._id, req.userId!, updates);
     res.json({ settings: updated });

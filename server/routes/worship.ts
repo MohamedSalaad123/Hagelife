@@ -1,7 +1,8 @@
 import { Router, type Response } from 'express';
 import { db } from '../db.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
-import { getMogadishuDate, getPastDatesMogadishu, isValidDateStr } from '../utils/timezone.ts';
+import { computePrayerTimesForDate } from '../utils/prayerTimes.ts';
+import { getMogadishuDate, getPastDatesMogadishu, isValidDateStr, resolveTimezone } from '../utils/timezone.ts';
 import {
   asEnum,
   asNonNegativeNumber,
@@ -288,6 +289,16 @@ prayersRouter.get('/', async (req: AuthRequest, res: Response) => {
     monthly,
     history,
   });
+});
+
+prayersRouter.get('/times', async (req: AuthRequest, res: Response) => {
+  const settings = await db.findOne('Settings', { userId: req.userId! });
+  const tz = resolveTimezone(
+    typeof req.headers['x-timezone'] === 'string' ? req.headers['x-timezone'] : settings?.timezone
+  );
+  const date = isValidDateStr(req.query.date) ? req.query.date : getMogadishuDate(new Date(), tz);
+  const computed = computePrayerTimesForDate(date, tz, settings?.prayerLocation);
+  res.json(computed);
 });
 
 prayersRouter.put('/toggle', async (req: AuthRequest, res: Response) => {

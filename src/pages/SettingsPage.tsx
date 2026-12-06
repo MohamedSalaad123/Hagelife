@@ -3,6 +3,7 @@ import {
   Bell,
   Database,
   Download,
+  Lock,
   LogOut,
   Phone,
   Shield,
@@ -29,7 +30,7 @@ import type { CurrencyCode, LanguageCode, ThemeMode } from '../types/index.ts';
 const AVATAR_COLORS = ['#16A37A', '#D6A84B', '#2563EB', '#7C3AED', '#DB2777', '#0D9488'];
 
 export const SettingsPage: React.FC = () => {
-  const { user, settings, dbMode, t, updateSettings, refreshSession, logout } = useApp();
+  const { user, settings, dbMode, t, updateSettings, refreshSession, lockApp, logout } = useApp();
   const {
     preferences: notifPrefs,
     browserPermission,
@@ -76,6 +77,8 @@ export const SettingsPage: React.FC = () => {
     }
   }, [user, settings.timezone]);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
+  const [pinForm, setPinForm] = useState({ pin: '', currentPassword: '' });
+  const [savingPin, setSavingPin] = useState(false);
 
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDemo, setConfirmDemo] = useState(false);
@@ -142,6 +145,53 @@ export const SettingsPage: React.FC = () => {
       showStatus('Password updated successfully');
     } catch (err) {
       setError((err as Error).message);
+    }
+  };
+
+  const handleSaveAppPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSavingPin(true);
+    try {
+      await apiRequest('/api/auth/app-pin', {
+        method: 'PUT',
+        body: JSON.stringify({
+          pin: pinForm.pin,
+          currentPassword: pinForm.currentPassword,
+        }),
+      });
+      setPinForm({ pin: '', currentPassword: '' });
+      await refreshSession();
+      showStatus(t.appLock.pinSavedMsg);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
+  const handleRemoveAppPin = async () => {
+    if (!pinForm.currentPassword) {
+      setError(t.appLock.currentPasswordPlaceholder);
+      return;
+    }
+    setError(null);
+    setSavingPin(true);
+    try {
+      await apiRequest('/api/auth/app-pin', {
+        method: 'PUT',
+        body: JSON.stringify({
+          pin: '',
+          currentPassword: pinForm.currentPassword,
+        }),
+      });
+      setPinForm({ pin: '', currentPassword: '' });
+      await refreshSession();
+      showStatus(t.appLock.pinRemovedMsg);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingPin(false);
     }
   };
 
@@ -397,6 +447,160 @@ export const SettingsPage: React.FC = () => {
               {t.settings.changePassword}
             </button>
           </form>
+
+          {/* Auto-Lock on Leave & Quick App PIN */}
+          <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Lock className="h-4 w-4 text-[#D6A84B]" />
+                  <h3 className="text-sm font-semibold text-[#101827] dark:text-white">
+                    {t.appLock.sectionTitle}
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {t.appLock.sectionDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={lockApp}
+                className="shrink-0 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {t.appLock.lockNowBtn}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-[#101827] dark:text-slate-200">
+                {t.appLock.autoLockToggle}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({ autoLockOnLeave: settings.autoLockOnLeave === false })
+                }
+                className={`relative h-6 w-11 rounded-full transition-colors shrink-0 ${
+                  settings.autoLockOnLeave !== false
+                    ? 'bg-[#16A37A]'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+                aria-label={t.appLock.autoLockToggle}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                    settings.autoLockOnLeave !== false ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {settings.autoLockOnLeave !== false && (
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {t.appLock.modeLabel}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        value: 'lock' as const,
+                        label: t.appLock.modeLock,
+                        hint: t.appLock.modeLockHint,
+                      },
+                      {
+                        value: 'logout' as const,
+                        label: t.appLock.modeLogout,
+                        hint: t.appLock.modeLogoutHint,
+                      },
+                    ]
+                  ).map((opt) => {
+                    const active = (settings.autoLockMode || 'lock') === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => updateSettings({ autoLockMode: opt.value })}
+                        className={`rounded-xl border p-3 text-left transition-colors ${
+                          active
+                            ? 'border-[#16A37A] bg-[#16A37A]/10'
+                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <div
+                          className={`text-xs font-semibold ${
+                            active ? 'text-[#16A37A]' : 'text-[#101827] dark:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {opt.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveAppPin} className="space-y-2.5 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {t.appLock.pinSectionTitle}
+                </span>
+                {user?.hasAppPin && (
+                  <span className="rounded-md bg-[#16A37A]/15 px-2 py-0.5 text-[11px] font-semibold text-[#16A37A]">
+                    {t.appLock.pinActiveBadge}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  pattern="\d{4,6}"
+                  required
+                  placeholder={t.appLock.pinPlaceholder}
+                  value={pinForm.pin}
+                  onChange={(e) =>
+                    setPinForm({ ...pinForm, pin: e.target.value.replace(/\D/g, '').slice(0, 6) })
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono tracking-widest"
+                />
+                <input
+                  type="password"
+                  required
+                  placeholder={t.appLock.currentPasswordPlaceholder}
+                  value={pinForm.currentPassword}
+                  onChange={(e) =>
+                    setPinForm({ ...pinForm, currentPassword: e.target.value })
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={savingPin}
+                  className="min-h-[38px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  {t.appLock.savePinBtn}
+                </button>
+                {user?.hasAppPin && (
+                  <button
+                    type="button"
+                    disabled={savingPin}
+                    onClick={handleRemoveAppPin}
+                    className="min-h-[38px] rounded-xl border border-red-500/30 px-3.5 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/10 disabled:opacity-60"
+                  >
+                    {t.appLock.removePinBtn}
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
         </div>
 
         {/* Appearance, Language & Mobile Install */}

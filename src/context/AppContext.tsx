@@ -23,6 +23,7 @@ interface AppContextValue {
   dbMode: 'mongodb' | 'local';
   settings: UserSettings;
   loadingAuth: boolean;
+  isLocked: boolean;
   theme: ThemeMode;
   language: LanguageCode;
   t: ReturnType<typeof getTranslations>;
@@ -31,9 +32,13 @@ interface AppContextValue {
   login: (email: string, password: string) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
+  lockApp: () => void;
+  unlockApp: (credential: string) => Promise<void>;
   refreshSession: () => Promise<void>;
   updateSettings: (partial: Partial<UserSettings>) => Promise<UserSettings>;
 }
+
+const LOCK_STORAGE_KEY = 'hagelife_app_locked';
 
 const DEFAULT_SETTINGS: UserSettings = {
   _id: '',
@@ -50,6 +55,19 @@ const DEFAULT_SETTINGS: UserSettings = {
   heightCm: 175,
   vibrationEnabled: true,
   customDhikrs: [],
+  adhanPrefs: {
+    enabled: true,
+    soundEnabled: true,
+    tone: 'hijaz',
+    volume: 0.85,
+    fajr: true,
+    dhuhr: true,
+    asr: true,
+    maghrib: true,
+    isha: true,
+  },
+  autoLockOnLeave: true,
+  autoLockMode: 'lock',
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -71,6 +89,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [hasUser, setHasUser] = useState(false);
   const [dbMode, setDbMode] = useState<'mongodb' | 'local'>('local');
+  const [isLocked, setIsLocked] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LOCK_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [settings, setSettings] = useState<UserSettings>(() => {
     const savedTheme = (localStorage.getItem('mylife_theme') as ThemeMode) || 'dark';
     const savedLang = (localStorage.getItem('mylife_lang') as LanguageCode) || 'en';
@@ -85,9 +110,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loadUserSettings = useCallback(async () => {
     const res = await apiRequest<{ settings: UserSettings }>('/api/settings');
     if (res.settings) {
-      setSettings(res.settings);
-      localStorage.setItem('mylife_theme', res.settings.theme);
-      localStorage.setItem('mylife_lang', res.settings.language);
+      const merged: UserSettings = {
+        ...DEFAULT_SETTINGS,
+        ...res.settings,
+      };
+      setSettings(merged);
+      localStorage.setItem('mylife_theme', merged.theme);
+      localStorage.setItem('mylife_lang', merged.language);
+      if (merged.autoLockOnLeave === false) {
+        try {
+          localStorage.removeItem(LOCK_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        setIsLocked(false);
+      }
     }
   }, []);
 
@@ -104,6 +141,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await loadUserSettings();
       } catch {
         setUser(null);
+        setIsLocked(false);
+        try {
+          localStorage.removeItem(LOCK_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
       }
     } finally {
       setLoadingAuth(false);
@@ -114,12 +157,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshSession();
   }, [refreshSession]);
 
+  const lockApp = useCallback(() => {
+    if (!user) return;
+    try {
+      localStorage.setItem(LOCK_STORAGE_KEY, '1');
+    } catch {
+      // ignore
+    }
+    setIsLocked(true);
+  }, [user]);
+
+  const unlockApp = async (credential: string) => {
+    const res = await apiRequest<{ ok: boolean; user: UserProfile }>('/api/auth/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    setUser(res.user);
+    try {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setIsLocked(false);
+  };
+
+  // Auto-lock or sign out immediately whenever the user leaves, minimizes, or closes the app
+  useEffect(() => {
+    if (!user || settings.autoLockOnLeave === false) return;
+
+    const handleLeave = () => {
+      if (settings.autoLockMode === 'logout') {
+        try {
+          localStorage.removeItem(LOCK_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        setAuthToken(null);
+        setUser(null);
+        setIsLocked(false);
+        fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true,
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        }).catch(() => {});
+        return;
+      }
+
+      try {
+        localStorage.setItem(LOCK_STORAGE_KEY, '1');
+      } catch {
+        // ignore
+      }
+      setIsLocked(true);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleLeave();
+      }
+    };
+
+    const onPageHide = () => {
+      handleLeave();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [user, settings.autoLockOnLeave, settings.autoLockMode]);
+
   const login = async (email: string, password: string) => {
     const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
     setAuthToken(res.token);
+    try {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setIsLocked(false);
     setUser(res.user);
     setHasUser(true);
     await loadUserSettings();
@@ -131,6 +253,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       body: JSON.stringify(payload),
     });
     setAuthToken(res.token);
+    try {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setIsLocked(false);
     setUser(res.user);
     setHasUser(true);
     await loadUserSettings();
@@ -139,6 +267,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = async () => {
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setAuthToken(null);
+    try {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setIsLocked(false);
     setUser(null);
   };
 
@@ -147,10 +281,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       method: 'PUT',
       body: JSON.stringify(partial),
     });
-    setSettings(res.settings);
-    localStorage.setItem('mylife_theme', res.settings.theme);
-    localStorage.setItem('mylife_lang', res.settings.language);
-    return res.settings;
+    const merged: UserSettings = { ...DEFAULT_SETTINGS, ...res.settings };
+    setSettings(merged);
+    localStorage.setItem('mylife_theme', merged.theme);
+    localStorage.setItem('mylife_lang', merged.language);
+    if (merged.autoLockOnLeave === false) {
+      try {
+        localStorage.removeItem(LOCK_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      setIsLocked(false);
+    }
+    return merged;
   };
 
   const setThemeLocal = (theme: ThemeMode) => {
@@ -179,6 +322,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dbMode,
         settings,
         loadingAuth,
+        isLocked,
         theme: settings.theme,
         language: settings.language,
         t,
@@ -187,6 +331,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         login,
         register,
         logout,
+        lockApp,
+        unlockApp,
         refreshSession,
         updateSettings,
       }}

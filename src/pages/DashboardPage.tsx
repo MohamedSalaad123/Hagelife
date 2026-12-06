@@ -24,7 +24,13 @@ import {
 } from 'recharts';
 import { useApp } from '../context/AppContext.tsx';
 import { apiRequest } from '../lib/api.ts';
-import { formatDualCurrencySummary, formatMoney } from '../lib/format.ts';
+import { formatDualCurrencySummary, formatMoney, getTodayMogadishu } from '../lib/format.ts';
+import {
+  formatCountdown,
+  getDailyPrayerSchedule,
+  PRAYER_META,
+  resolvePrayerLocation,
+} from '../lib/prayerTimes.ts';
 import type { DashboardData } from '../types/index.ts';
 
 export const DashboardPage: React.FC = () => {
@@ -33,6 +39,12 @@ export const DashboardPage: React.FC = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -114,6 +126,16 @@ export const DashboardPage: React.FC = () => {
     { key: 'maghrib', label: 'Maghrib' },
     { key: 'isha', label: 'Isha' },
   ];
+
+  const tz = settings.timezone || data.timezone || 'Africa/Mogadishu';
+  const prayerSchedule = getDailyPrayerSchedule(
+    data.today || getTodayMogadishu(tz),
+    resolvePrayerLocation(settings),
+    tz,
+    nowMs
+  );
+  const nextMeta = PRAYER_META[prayerSchedule.nextPrayer.key];
+  const nextPrayerLabel = settings.language === 'so' ? nextMeta.so : nextMeta.en;
 
   return (
     <div className="space-y-6">
@@ -275,25 +297,39 @@ export const DashboardPage: React.FC = () => {
                 <span className="text-[#16A37A]">{data.worship.prayersCompletedToday}/5</span>
               </div>
             </div>
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                {t.worship.nextPrayer}: <strong className="text-[#16A37A]">{nextPrayerLabel}</strong> ({prayerSchedule.nextPrayer.time})
+              </span>
+              <span className="font-mono font-semibold text-[#D6A84B] tabular-nums">
+                -{formatCountdown(prayerSchedule.nextPrayer.remainingSeconds)}
+              </span>
+            </div>
             <div className="mt-3 grid grid-cols-5 gap-1.5">
               {prayersList.map((p) => {
                 const done = data.worship.todayPrayer[p.key];
                 const masjidKey = `${p.key}Masjid` as `${typeof p.key}Masjid`;
                 const inMasjid = done && Boolean(data.worship.todayPrayer[masjidKey]);
+                const isNext = !prayerSchedule.nextPrayer.isTomorrow && prayerSchedule.nextPrayer.key === p.key;
                 return (
                   <button
                     key={p.key}
                     type="button"
                     onClick={() => handleTogglePrayer(p.key)}
-                    className={`min-h-[48px] flex flex-col items-center justify-center rounded-xl border text-[11px] font-medium transition-colors ${
+                    className={`min-h-[54px] flex flex-col items-center justify-center rounded-xl border text-[11px] font-medium transition-colors px-1 py-1 ${
                       inMasjid
                         ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
                         : done
                           ? 'border-[#D6A84B]/70 bg-[#D6A84B]/12 text-[#D6A84B]'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          : isNext
+                            ? 'border-[#16A37A]/60 bg-[#16A37A]/5 text-[#101827] dark:text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
                     }`}
                   >
                     <span>{p.label}</span>
+                    <span className="font-mono text-[9px] opacity-80 tabular-nums">
+                      {prayerSchedule.times[p.key]}
+                    </span>
                     {done && (
                       <span className="text-[9px] leading-tight opacity-85">
                         {inMasjid ? t.worship.inMasjid : '✓'}

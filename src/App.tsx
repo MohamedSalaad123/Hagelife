@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppLockScreen } from './components/AppLockScreen.tsx';
 import { Layout } from './components/Layout.tsx';
 import { AppProvider, useApp } from './context/AppContext.tsx';
 import { NotificationProvider } from './context/NotificationContext.tsx';
@@ -12,7 +13,7 @@ import { SettingsPage } from './pages/SettingsPage.tsx';
 import { WorshipPage } from './pages/WorshipPage.tsx';
 
 const AppRoutes: React.FC = () => {
-  const { user, loadingAuth } = useApp();
+  const { user, loadingAuth, isLocked } = useApp();
 
   if (loadingAuth) {
     return (
@@ -24,6 +25,10 @@ const AppRoutes: React.FC = () => {
 
   if (!user) {
     return <AuthPage />;
+  }
+
+  if (isLocked) {
+    return <AppLockScreen />;
   }
 
   return (

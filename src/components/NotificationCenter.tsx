@@ -11,12 +11,15 @@ import {
   Plus,
   Settings2,
   Trash2,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { useNotifications } from '../context/NotificationContext.tsx';
 import { getTodayMogadishu } from '../lib/format.ts';
+import { PRAYER_META } from '../lib/prayerTimes.ts';
 import type { NotificationCategory } from '../types/index.ts';
 
 function CategoryBadge({ category }: { category: NotificationCategory }) {
@@ -121,6 +124,94 @@ export const NotificationToast: React.FC = () => {
   );
 };
 
+export const AdhanAlertBanner: React.FC = () => {
+  const { language, t } = useApp();
+  const { activeAdhan, isAdhanPlaying, dismissAdhan, stopAdhanNow, markAdhanPrayed } =
+    useNotifications();
+  const navigate = useNavigate();
+
+  if (!activeAdhan) return null;
+
+  const meta = PRAYER_META[activeAdhan.prayerKey];
+  const prayerName = language === 'so' ? meta.so : meta.en;
+
+  return (
+    <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:w-[400px] z-50 pointer-events-auto">
+      <div
+        role="alert"
+        className="rounded-2xl border border-[#D6A84B]/60 bg-[#101827] text-white p-4 shadow-2xl shadow-black/40 space-y-3"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-11 w-11 rounded-xl bg-[#16A37A]/20 border border-[#16A37A]/40 flex items-center justify-center shrink-0">
+              {isAdhanPlaying ? (
+                <Volume2 className="h-5 w-5 text-[#D6A84B] animate-pulse" />
+              ) : (
+                <MoonStar className="h-5 w-5 text-[#D6A84B]" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#D6A84B]">
+                {t.worship.adhanAlertHeading}
+              </div>
+              <div className="font-display text-base font-bold text-white truncate">
+                {prayerName} ({meta.arabic}) · <span className="font-mono text-[#16A37A]">{activeAdhan.time}</span>
+              </div>
+              <div className="text-xs text-slate-300 truncate">
+                {t.worship.adhanAlertSub} · {activeAdhan.city}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={dismissAdhan}
+            className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="text-center rounded-xl bg-white/5 px-3 py-2 text-xs text-[#D6A84B]" dir="rtl">
+          ٱللَّٰهُ أَكْبَرُ ٱللَّٰهُ أَكْبَرُ · حَيَّ عَلَىٰ ٱلصَّلَاةِ
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isAdhanPlaying && (
+            <button
+              type="button"
+              onClick={stopAdhanNow}
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-600 px-3 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+              <span>{t.worship.stopAdhan}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={markAdhanPrayed}
+            className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#16A37A] hover:bg-[#138a67] px-3 text-xs font-semibold text-white"
+          >
+            <CheckCheck className="h-3.5 w-3.5" />
+            <span>{t.worship.markPrayedBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              dismissAdhan();
+              navigate('/worship?tab=prayers');
+            }}
+            className="min-h-[38px] rounded-xl border border-slate-700 px-3 text-xs font-medium text-slate-300 hover:bg-white/10"
+          >
+            {t.nav.worship}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const NotificationDrawer: React.FC = () => {
   const { language, settings, t } = useApp();
   const {
@@ -213,9 +304,17 @@ export const NotificationDrawer: React.FC = () => {
               <h2 className="font-display text-base font-bold text-[#101827] dark:text-white truncate">
                 {t.notifications.title}
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {unreadCount} {t.notifications.unreadLabel}
-              </p>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                <span>
+                  {unreadCount} {t.notifications.unreadLabel}
+                </span>
+                {preferences.enabled && (
+                  <span className="inline-flex items-center gap-1 text-[#16A37A] font-medium">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#16A37A] animate-pulse" />
+                    <span>{t.notifications.alwaysOnBadge}</span>
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -273,6 +372,26 @@ export const NotificationDrawer: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {tab === 'inbox' && (
             <>
+              {preferences.enabled && browserPermission === 'default' && (
+                <div className="rounded-2xl border border-[#16A37A]/30 bg-[#16A37A]/10 p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#101827] dark:text-white">
+                      {t.notifications.enableDeviceBannerTitle}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                      {t.notifications.enableDeviceBannerDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={requestBrowserPermission}
+                    className="shrink-0 min-h-[34px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] px-3 text-xs font-semibold text-white"
+                  >
+                    {t.notifications.enableBrowserBtn}
+                  </button>
+                </div>
+              )}
+
               {notifications.length > 0 && unreadCount > 0 && (
                 <div className="flex justify-end">
                   <button
@@ -644,6 +763,34 @@ export const NotificationDrawer: React.FC = () => {
                     </button>
                   </div>
                 ))}
+              </div>
+
+              {/* Hydration Alert Interval */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F5F7FA] dark:bg-[#101827] p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-[#101827] dark:text-white">
+                  {t.notifications.waterIntervalLabel}
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[0, 1, 2, 3, 4].map((hrs) => {
+                    const active = (preferences.waterIntervalHours ?? 2) === hrs;
+                    return (
+                      <button
+                        key={hrs}
+                        type="button"
+                        onClick={() => updatePreferences({ waterIntervalHours: hrs })}
+                        className={`min-h-[34px] rounded-xl border text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {hrs === 0
+                          ? t.notifications.waterIntervalOff
+                          : `${hrs}${t.notifications.waterHoursSuffix}`}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

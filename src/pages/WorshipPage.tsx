@@ -1,22 +1,55 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
+  Bell,
+  BellOff,
   BookOpen,
   Building2,
   Check,
+  Clock,
   Home,
+  MapPin,
   MoonStar,
+  Navigation,
   Plus,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
+  Sunrise,
   Trash2,
+  Upload,
   Vibrate,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { useApp } from '../context/AppContext.tsx';
+import { useNotifications } from '../context/NotificationContext.tsx';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
+import {
+  clearCustomAdhanBlob,
+  hasCustomAdhanBlob,
+  saveCustomAdhanBlob,
+} from '../lib/adhanAudio.ts';
 import { apiRequest } from '../lib/api.ts';
 import { getTodayMogadishu } from '../lib/format.ts';
-import type { NoteItem, PrayerDayRecord, QuranDayRecord } from '../types/index.ts';
+import {
+  formatCountdown,
+  getDailyPrayerSchedule,
+  PRAYER_CALC_METHODS,
+  PRAYER_META,
+  PRESET_PRAYER_CITIES,
+  resolvePrayerLocation,
+} from '../lib/prayerTimes.ts';
+import type {
+  AdhanPrefs,
+  NoteItem,
+  PrayerDayRecord,
+  PrayerKey,
+  PrayerLocationPrefs,
+  PrayerMethodKey,
+  QuranDayRecord,
+} from '../types/index.ts';
 
 type WorshipTab = 'tasbih' | 'prayers' | 'habits';
 
@@ -58,11 +91,37 @@ function writeOfflineQueue(ops: OfflineTasbihOp[]) {
 }
 
 export const WorshipPage: React.FC = () => {
-  const { settings, t, updateSettings } = useApp();
+  const { settings, language, t, updateSettings } = useApp();
+  const { isAdhanPlaying, playTestAdhan, stopAdhanNow } = useNotifications();
   const isOnline = useOnlineStatus();
-  const [tab, setTab] = useState<WorshipTab>('tasbih');
-  const [date, setDate] = useState(getTodayMogadishu());
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const [tab, setTab] = useState<WorshipTab>(
+    initialTab === 'prayers' || initialTab === 'habits' ? initialTab : 'tasbih'
+  );
+  const [date, setDate] = useState(getTodayMogadishu(settings.timezone));
   const [error, setError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showAdhanSettings, setShowAdhanSettings] = useState(false);
+  const [hasCustomAudio, setHasCustomAudio] = useState(false);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const customAudioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    if (paramTab === 'prayers' || paramTab === 'habits' || paramTab === 'tasbih') {
+      setTab(paramTab);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    hasCustomAdhanBlob().then(setHasCustomAudio).catch(() => {});
+  }, []);
 
   // Tasbih state
   const [selectedDhikr, setSelectedDhikr] = useState<string>('subhanallah');
@@ -337,12 +396,100 @@ export const WorshipPage: React.FC = () => {
   const target = settings.dailyTasbihTarget || 100;
   const pct = Math.min(100, Math.round((todayTotal / Math.max(1, target)) * 100));
 
-  const prayers: Array<{ key: 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha'; label: string; arabic: string }> = [
-    { key: 'fajr', label: 'Fajr', arabic: 'الفجر' },
-    { key: 'dhuhr', label: 'Dhuhr', arabic: 'الظهر' },
-    { key: 'asr', label: 'Asr', arabic: 'العصر' },
-    { key: 'maghrib', label: 'Maghrib', arabic: 'المغرب' },
-    { key: 'isha', label: 'Isha', arabic: 'العشاء' },
+  const adhanCfg: AdhanPrefs = settings.adhanPrefs || {
+    enabled: true,
+    soundEnabled: true,
+    tone: 'hijaz',
+    volume: 0.85,
+    fajr: true,
+    dhuhr: true,
+    asr: true,
+    maghrib: true,
+    isha: true,
+  };
+  const prayerLocation: PrayerLocationPrefs = resolvePrayerLocation(settings);
+  const prayerSchedule = getDailyPrayerSchedule(
+    date,
+    prayerLocation,
+    settings.timezone || 'Africa/Mogadishu',
+    nowMs
+  );
+
+  const updateAdhanPrefs = async (partial: Partial<AdhanPrefs>) => {
+    await updateSettings({
+      adhanPrefs: {
+        ...adhanCfg,
+        ...partial,
+      },
+    });
+  };
+
+  const updatePrayerLocation = async (partial: Partial<PrayerLocationPrefs>) => {
+    await updateSettings({
+      prayerLocation: {
+        ...prayerLocation,
+        ...partial,
+      },
+    });
+  };
+
+  const handleUseGpsLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError(t.worship.gpsFailed);
+      return;
+    }
+    setGpsLoading(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          await updatePrayerLocation({
+            city: `${pos.coords.latitude.toFixed(2)}, ${pos.coords.longitude.toFixed(2)}`,
+            latitude: Number(pos.coords.latitude.toFixed(4)),
+            longitude: Number(pos.coords.longitude.toFixed(4)),
+          });
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setGpsLoading(false);
+        }
+      },
+      () => {
+        setGpsLoading(false);
+        setError(t.worship.gpsFailed);
+      },
+      { enableHighAccuracy: false, timeout: 8000 }
+    );
+  };
+
+  const handleCustomAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await saveCustomAdhanBlob(file);
+      setHasCustomAudio(true);
+      await updateAdhanPrefs({ tone: 'custom', soundEnabled: true });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      if (customAudioInputRef.current) customAudioInputRef.current.value = '';
+    }
+  };
+
+  const handleClearCustomAudio = async () => {
+    await clearCustomAdhanBlob();
+    setHasCustomAudio(false);
+    if (adhanCfg.tone === 'custom') {
+      await updateAdhanPrefs({ tone: 'hijaz' });
+    }
+  };
+
+  const prayers: Array<{ key: PrayerKey; label: string; arabic: string }> = [
+    { key: 'fajr', label: language === 'so' ? PRAYER_META.fajr.so : PRAYER_META.fajr.en, arabic: PRAYER_META.fajr.arabic },
+    { key: 'dhuhr', label: language === 'so' ? PRAYER_META.dhuhr.so : PRAYER_META.dhuhr.en, arabic: PRAYER_META.dhuhr.arabic },
+    { key: 'asr', label: language === 'so' ? PRAYER_META.asr.so : PRAYER_META.asr.en, arabic: PRAYER_META.asr.arabic },
+    { key: 'maghrib', label: language === 'so' ? PRAYER_META.maghrib.so : PRAYER_META.maghrib.en, arabic: PRAYER_META.maghrib.arabic },
+    { key: 'isha', label: language === 'so' ? PRAYER_META.isha.so : PRAYER_META.isha.en, arabic: PRAYER_META.isha.arabic },
   ];
 
   return (
@@ -371,7 +518,10 @@ export const WorshipPage: React.FC = () => {
           <button
             key={key}
             type="button"
-            onClick={() => setTab(key)}
+            onClick={() => {
+              setTab(key);
+              setSearchParams(key === 'tasbih' ? {} : { tab: key });
+            }}
             className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               tab === key
                 ? 'bg-white dark:bg-[#101827] text-[#16A37A] shadow-sm'
@@ -620,6 +770,252 @@ export const WorshipPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Prayer Times & Adhan (Aadaan) Control Card */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Clock className="h-4.5 w-4.5 text-[#16A37A]" />
+                    <h2 className="font-display text-base font-bold text-[#101827] dark:text-white">
+                      {t.worship.adhanTitle}
+                    </h2>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#F5F7FA] dark:bg-[#101827] border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      <MapPin className="h-3 w-3 text-[#D6A84B]" />
+                      <span>{prayerLocation.city}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#D6A84B]/12 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-[#D6A84B]">
+                      <Sunrise className="h-3 w-3" />
+                      <span>{t.worship.sunrise}: {prayerSchedule.times.sunrise}</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.worship.adhanSubtitle}
+                  </p>
+                </div>
+
+                {/* Live Next Prayer Countdown + Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="rounded-xl border border-[#16A37A]/30 bg-[#16A37A]/10 px-3.5 py-2 flex items-center gap-3">
+                    <div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#16A37A]">
+                        {t.worship.nextPrayer}
+                        {prayerSchedule.nextPrayer.isTomorrow ? ` (${t.worship.tomorrow})` : ''}
+                      </div>
+                      <div className="text-xs font-bold text-[#101827] dark:text-white">
+                        {language === 'so'
+                          ? PRAYER_META[prayerSchedule.nextPrayer.key].so
+                          : PRAYER_META[prayerSchedule.nextPrayer.key].en}{' '}
+                        · <span className="font-mono">{prayerSchedule.nextPrayer.time}</span>
+                      </div>
+                    </div>
+                    <div className="font-mono text-base font-bold tabular-nums text-[#D6A84B]">
+                      -{formatCountdown(prayerSchedule.nextPrayer.remainingSeconds)}
+                    </div>
+                  </div>
+
+                  {isAdhanPlaying ? (
+                    <button
+                      type="button"
+                      onClick={stopAdhanNow}
+                      className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 px-3.5 text-xs font-semibold text-white"
+                    >
+                      <VolumeX className="h-4 w-4" />
+                      <span>{t.worship.stopAdhan}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => playTestAdhan(prayerSchedule.nextPrayer.key)}
+                      className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-[#16A37A] hover:bg-[#138a67] px-3.5 text-xs font-semibold text-white"
+                    >
+                      <Volume2 className="h-4 w-4" />
+                      <span>{t.worship.testAdhan}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAdhanSettings((prev) => !prev)}
+                    className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                      showAdhanSettings
+                        ? 'border-[#16A37A] bg-[#16A37A]/10 text-[#16A37A]'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>{t.worship.adhanSettingsToggle}</span>
+                  </button>
+                </div>
+              </div>
+
+              {showAdhanSettings && (
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {/* City & GPS */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {t.worship.cityLabel}
+                    </label>
+                    <select
+                      value={
+                        PRESET_PRAYER_CITIES.some((c) => c.city === prayerLocation.city)
+                          ? prayerLocation.city
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        const chosen = PRESET_PRAYER_CITIES.find((c) => c.city === e.target.value);
+                        if (chosen) {
+                          updatePrayerLocation({
+                            city: chosen.city,
+                            latitude: chosen.latitude,
+                            longitude: chosen.longitude,
+                            method: chosen.method,
+                          });
+                        }
+                      }}
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-xs"
+                    >
+                      {!PRESET_PRAYER_CITIES.some((c) => c.city === prayerLocation.city) && (
+                        <option value="__custom__">{prayerLocation.city}</option>
+                      )}
+                      {PRESET_PRAYER_CITIES.map((c) => (
+                        <option key={c.city} value={c.city}>
+                          {c.city} ({c.country})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={gpsLoading}
+                      onClick={handleUseGpsLocation}
+                      className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Navigation className="h-3.5 w-3.5 text-[#16A37A]" />
+                      <span>{gpsLoading ? t.common.loading : t.worship.useGps}</span>
+                    </button>
+                  </div>
+
+                  {/* Calculation Method */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {t.worship.methodLabel}
+                    </label>
+                    <select
+                      value={prayerLocation.method}
+                      onChange={(e) =>
+                        updatePrayerLocation({ method: e.target.value as PrayerMethodKey })
+                      }
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-xs"
+                    >
+                      {PRAYER_CALC_METHODS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-xs text-slate-600 dark:text-slate-300">
+                        {t.worship.adhanEnabled}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateAdhanPrefs({ enabled: !adhanCfg.enabled })}
+                        className={`relative h-6 w-11 rounded-full transition-colors shrink-0 ${
+                          adhanCfg.enabled ? 'bg-[#16A37A]' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                            adhanCfg.enabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Adhan Sound & Tone */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {t.worship.adhanTone}
+                    </label>
+                    <select
+                      value={adhanCfg.tone}
+                      onChange={(e) =>
+                        updateAdhanPrefs({ tone: e.target.value as AdhanPrefs['tone'] })
+                      }
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-xs"
+                    >
+                      <option value="hijaz">{t.worship.toneHijaz}</option>
+                      <option value="fajr">{t.worship.toneFajr}</option>
+                      <option value="takbir">{t.worship.toneTakbir}</option>
+                      {hasCustomAudio && <option value="custom">{t.worship.toneCustom}</option>}
+                    </select>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-xs text-slate-600 dark:text-slate-300">
+                        {t.worship.adhanSound}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateAdhanPrefs({ soundEnabled: !adhanCfg.soundEnabled })}
+                        className={`relative h-6 w-11 rounded-full transition-colors shrink-0 ${
+                          adhanCfg.soundEnabled ? 'bg-[#16A37A]' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                            adhanCfg.soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Volume & Custom Audio Upload */}
+                  <div className="space-y-2">
+                    <label className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                      <span>Volume</span>
+                      <span className="font-mono">{Math.round((adhanCfg.volume ?? 0.85) * 100)}%</span>
+                    </label>
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      value={Math.round((adhanCfg.volume ?? 0.85) * 100)}
+                      onChange={(e) =>
+                        updateAdhanPrefs({ volume: Number(e.target.value) / 100 })
+                      }
+                      className="w-full accent-[#16A37A]"
+                    />
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => customAudioInputRef.current?.click()}
+                        className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Upload className="h-3.5 w-3.5 text-[#D6A84B]" />
+                        <span className="truncate">{t.worship.uploadCustomAdhan}</span>
+                      </button>
+                      {hasCustomAudio && (
+                        <button
+                          type="button"
+                          onClick={handleClearCustomAudio}
+                          className="min-h-[34px] rounded-xl border border-rose-500/30 px-2.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/10"
+                        >
+                          {t.worship.clearCustomAdhan}
+                        </button>
+                      )}
+                      <input
+                        ref={customAudioInputRef}
+                        type="file"
+                        accept="audio/*"
+                        onChange={handleCustomAudioUpload}
+                        className="hidden"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 sm:p-6">
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">{t.worship.prayersManualNote} · {date}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -628,6 +1024,8 @@ export const WorshipPage: React.FC = () => {
                   const done = prayerToday[p.key];
                   const inMasjid = done && Boolean(prayerToday[masjidKey]);
                   const outsideMasjid = done && !inMasjid;
+                  const prayerAdhanOn = adhanCfg.enabled && adhanCfg[p.key] !== false;
+                  const isNext = !prayerSchedule.nextPrayer.isTomorrow && prayerSchedule.nextPrayer.key === p.key;
 
                   return (
                     <div
@@ -637,65 +1035,91 @@ export const WorshipPage: React.FC = () => {
                           ? 'border-[#16A37A] bg-[#16A37A]/10'
                           : outsideMasjid
                             ? 'border-[#D6A84B]/70 bg-[#D6A84B]/10'
-                            : 'border-slate-200 dark:border-slate-700 bg-[#F5F7FA]/60 dark:bg-[#101827]/60'
+                            : isNext
+                              ? 'border-[#16A37A]/60 bg-[#16A37A]/5'
+                              : 'border-slate-200 dark:border-slate-700 bg-[#F5F7FA]/60 dark:bg-[#101827]/60'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleSetPrayerState(p.key)}
-                        className="w-full flex items-center justify-between gap-2 text-left"
-                      >
-                        <div>
-                          <div className={`text-sm font-bold ${
-                            inMasjid
-                              ? 'text-[#16A37A]'
-                              : outsideMasjid
-                                ? 'text-[#D6A84B]'
-                                : 'text-[#101827] dark:text-white'
-                          }`}>
-                            {p.label}
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">{p.arabic}</div>
-                        </div>
-                        <div className={`h-7 w-7 rounded-full flex items-center justify-center border shrink-0 ${
-                          inMasjid
-                            ? 'border-[#16A37A] bg-[#16A37A] text-white'
-                            : outsideMasjid
-                              ? 'border-[#D6A84B] bg-[#D6A84B] text-[#101827]'
-                              : 'border-slate-300 dark:border-slate-600 text-transparent'
-                        }`}>
-                          <Check className="h-3.5 w-3.5" />
-                        </div>
-                      </button>
-
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="flex items-start justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() =>
-                            handleSetPrayerState(p.key, inMasjid ? { completed: false, inMasjid: false } : { completed: true, inMasjid: true })
-                          }
-                          className={`min-h-[36px] flex items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition-colors ${
+                          onClick={() => handleSetPrayerState(p.key)}
+                          className="flex-1 flex items-center justify-between gap-2 text-left min-w-0"
+                        >
+                          <div className="min-w-0">
+                            <div className={`text-sm font-bold flex items-center gap-1.5 ${
+                              inMasjid
+                                ? 'text-[#16A37A]'
+                                : outsideMasjid
+                                  ? 'text-[#D6A84B]'
+                                  : 'text-[#101827] dark:text-white'
+                            }`}>
+                              <span>{p.label}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                              <span>{p.arabic}</span>
+                              <span>·</span>
+                              <span className="font-mono font-semibold text-[#16A37A]">
+                                {prayerSchedule.times[p.key]}
+                              </span>
+                            </div>
+                          </div>
+                          <div className={`h-7 w-7 rounded-full flex items-center justify-center border shrink-0 ${
                             inMasjid
                               ? 'border-[#16A37A] bg-[#16A37A] text-white'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-600 dark:text-slate-300 hover:border-[#16A37A]/50'
-                          }`}
-                        >
-                          <Building2 className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{t.worship.inMasjid}</span>
+                              : outsideMasjid
+                                ? 'border-[#D6A84B] bg-[#D6A84B] text-[#101827]'
+                                : 'border-slate-300 dark:border-slate-600 text-transparent'
+                          }`}>
+                            <Check className="h-3.5 w-3.5" />
+                          </div>
                         </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5 flex-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSetPrayerState(p.key, inMasjid ? { completed: false, inMasjid: false } : { completed: true, inMasjid: true })
+                            }
+                            className={`min-h-[36px] flex items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition-colors ${
+                              inMasjid
+                                ? 'border-[#16A37A] bg-[#16A37A] text-white'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-600 dark:text-slate-300 hover:border-[#16A37A]/50'
+                            }`}
+                          >
+                            <Building2 className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{t.worship.inMasjid}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSetPrayerState(p.key, outsideMasjid ? { completed: false, inMasjid: false } : { completed: true, inMasjid: false })
+                            }
+                            className={`min-h-[36px] flex items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition-colors ${
+                              outsideMasjid
+                                ? 'border-[#D6A84B] bg-[#D6A84B] text-[#101827]'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-600 dark:text-slate-300 hover:border-[#D6A84B]/50'
+                            }`}
+                          >
+                            <Home className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{t.worship.outsideMasjid}</span>
+                          </button>
+                        </div>
+
                         <button
                           type="button"
-                          onClick={() =>
-                            handleSetPrayerState(p.key, outsideMasjid ? { completed: false, inMasjid: false } : { completed: true, inMasjid: false })
-                          }
-                          className={`min-h-[36px] flex items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition-colors ${
-                            outsideMasjid
-                              ? 'border-[#D6A84B] bg-[#D6A84B] text-[#101827]'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-600 dark:text-slate-300 hover:border-[#D6A84B]/50'
+                          onClick={() => updateAdhanPrefs({ [p.key]: !(adhanCfg[p.key] !== false) })}
+                          title={prayerAdhanOn ? t.worship.adhanEnabled : t.worship.stopAdhan}
+                          aria-label={`${p.label} Adhan`}
+                          className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                            prayerAdhanOn
+                              ? 'border-[#16A37A]/40 bg-[#16A37A]/10 text-[#16A37A]'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-400'
                           }`}
                         >
-                          <Home className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{t.worship.outsideMasjid}</span>
+                          {prayerAdhanOn ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
                         </button>
                       </div>
                     </div>

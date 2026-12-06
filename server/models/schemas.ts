@@ -9,6 +9,7 @@ export interface UserDoc {
   username?: string;
   email: string;
   passwordHash: string;
+  appPinHash?: string;
   country?: string;
   phone?: string;
   phoneVerified?: boolean;
@@ -258,6 +259,27 @@ export interface ReminderDoc {
   createdAt: string;
 }
 
+export type PrayerMethodKey = 'MWL' | 'UmmAlQura' | 'Egyptian' | 'Karachi' | 'ISNA' | 'Moonsighting';
+
+export interface PrayerLocationPrefs {
+  city: string;
+  latitude: number;
+  longitude: number;
+  method: PrayerMethodKey;
+}
+
+export interface AdhanPrefs {
+  enabled: boolean;
+  soundEnabled: boolean;
+  tone: 'hijaz' | 'fajr' | 'takbir' | 'custom';
+  volume: number;
+  fajr: boolean;
+  dhuhr: boolean;
+  asr: boolean;
+  maghrib: boolean;
+  isha: boolean;
+}
+
 export interface SettingsDoc {
   _id: string;
   userId: string;
@@ -274,8 +296,12 @@ export interface SettingsDoc {
   vibrationEnabled: boolean;
   customDhikrs: Array<{ key: string; label: string; arabic?: string }>;
   notificationPrefs?: NotificationPreferences;
+  prayerLocation?: PrayerLocationPrefs;
+  adhanPrefs?: AdhanPrefs;
   readNotificationKeys?: string[];
   dismissedNotificationKeys?: string[];
+  autoLockOnLeave?: boolean;
+  autoLockMode?: 'lock' | 'logout';
   updatedAt: string;
 }
 
@@ -284,6 +310,7 @@ const userSchema = new Schema({
   username: { type: String, lowercase: true, trim: true, index: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
+  appPinHash: { type: String, default: '' },
   country: { type: String, default: '' },
   phone: { type: String, default: '' },
   phoneVerified: { type: Boolean, default: false },
@@ -535,6 +562,33 @@ const settingsSchema = new Schema({
   },
   readNotificationKeys: { type: [String], default: [] },
   dismissedNotificationKeys: { type: [String], default: [] },
+  prayerLocation: {
+    type: {
+      city: { type: String, default: 'Mogadishu' },
+      latitude: { type: Number, default: 2.0469 },
+      longitude: { type: Number, default: 45.3182 },
+      method: {
+        type: String,
+        enum: ['MWL', 'UmmAlQura', 'Egyptian', 'Karachi', 'ISNA', 'Moonsighting'],
+        default: 'MWL',
+      },
+    },
+  },
+  adhanPrefs: {
+    type: {
+      enabled: { type: Boolean, default: true },
+      soundEnabled: { type: Boolean, default: true },
+      tone: { type: String, enum: ['hijaz', 'fajr', 'takbir', 'custom'], default: 'hijaz' },
+      volume: { type: Number, default: 0.85 },
+      fajr: { type: Boolean, default: true },
+      dhuhr: { type: Boolean, default: true },
+      asr: { type: Boolean, default: true },
+      maghrib: { type: Boolean, default: true },
+      isha: { type: Boolean, default: true },
+    },
+  },
+  autoLockOnLeave: { type: Boolean, default: true },
+  autoLockMode: { type: String, enum: ['lock', 'logout'], default: 'lock' },
   updatedAt: { type: String, required: true },
 });
 

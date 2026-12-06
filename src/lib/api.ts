@@ -51,6 +51,18 @@ export async function apiRequest<T>(
     throw new Error(errMsg);
   }
 
+  const method = (options.method || 'GET').toUpperCase();
+  if (
+    typeof window !== 'undefined' &&
+    method !== 'GET' &&
+    !path.startsWith('/api/notifications/read') &&
+    !path.startsWith('/api/notifications/dismiss') &&
+    !path.startsWith('/api/auth/unlock') &&
+    !path.startsWith('/api/auth/send-otp')
+  ) {
+    window.dispatchEvent(new CustomEvent('hagelife:data-changed'));
+  }
+
   return data as T;
 }
 

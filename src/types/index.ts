@@ -10,10 +10,33 @@ export interface UserProfile {
   country?: string;
   phone?: string;
   phoneVerified?: boolean;
+  hasAppPin?: boolean;
   bio?: string;
   timezone?: string;
   avatarColor?: string;
   createdAt: string;
+}
+
+export type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+export type PrayerMethodKey = 'MWL' | 'UmmAlQura' | 'Egyptian' | 'Karachi' | 'ISNA' | 'Moonsighting';
+
+export interface PrayerLocationPrefs {
+  city: string;
+  latitude: number;
+  longitude: number;
+  method: PrayerMethodKey;
+}
+
+export interface AdhanPrefs {
+  enabled: boolean;
+  soundEnabled: boolean;
+  tone: 'hijaz' | 'fajr' | 'takbir' | 'custom';
+  volume: number;
+  fajr: boolean;
+  dhuhr: boolean;
+  asr: boolean;
+  maghrib: boolean;
+  isha: boolean;
 }
 
 export interface UserSettings {
@@ -32,6 +55,10 @@ export interface UserSettings {
   vibrationEnabled: boolean;
   customDhikrs: Array<{ key: string; label: string; arabic?: string }>;
   notificationPrefs?: NotificationPreferences;
+  prayerLocation?: PrayerLocationPrefs;
+  adhanPrefs?: AdhanPrefs;
+  autoLockOnLeave?: boolean;
+  autoLockMode?: 'lock' | 'logout';
 }
 
 export type NotificationCategory = 'worship' | 'finance' | 'life' | 'health' | 'custom';
