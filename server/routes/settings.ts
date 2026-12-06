@@ -73,6 +73,21 @@ router.put('/', async (req: AuthRequest, res: Response) => {
     if (body.autoLockMode !== undefined) {
       updates.autoLockMode = asEnum(body.autoLockMode, ['lock', 'logout'] as const, 'autoLockMode');
     }
+    if (typeof body.biometricUnlockEnabled === 'boolean') {
+      if (body.biometricUnlockEnabled) {
+        const user = await db.findById('Users', req.userId!);
+        if (!user?.biometricCredentials || user.biometricCredentials.length === 0) {
+          res.status(400).json({
+            error:
+              settings.language === 'so'
+                ? 'Fadlan marka hore diiwaangeli suulkaaga ka hor inta aadan shidin.'
+                : 'Please register your fingerprint first before enabling biometric unlock.',
+          });
+          return;
+        }
+      }
+      updates.biometricUnlockEnabled = body.biometricUnlockEnabled;
+    }
     if (body.prayerLocation && typeof body.prayerLocation === 'object') {
       const loc = sanitizePlainObject<Record<string, unknown>>(body.prayerLocation);
       const fallback = settings.prayerLocation || defaultPrayerLocationForTimezone(settings.timezone);

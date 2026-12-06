@@ -1,17 +1,32 @@
 import React, { useState } from 'react';
-import { Bell, Eye, EyeOff, Globe, KeyRound, Lock, LogOut } from 'lucide-react';
+import { Bell, Eye, EyeOff, Fingerprint, Globe, KeyRound, Lock, LogOut } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { useNotifications } from '../context/NotificationContext.tsx';
 
 export const AppLockScreen: React.FC = () => {
-  const { user, language, t, setLanguageLocal, unlockApp, logout } = useApp();
+  const { user, settings, language, t, setLanguageLocal, unlockApp, unlockAppWithBiometric, logout } = useApp();
   const { unreadCount } = useNotifications();
   const [credential, setCredential] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!user) return null;
+
+  const biometricReady = Boolean(settings.biometricUnlockEnabled && user.hasBiometricCredential);
+
+  const handleBiometricUnlock = async () => {
+    setError(null);
+    setBiometricBusy(true);
+    try {
+      await unlockAppWithBiometric();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,6 +119,27 @@ export const AppLockScreen: React.FC = () => {
           {error && (
             <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-600 dark:text-red-400">
               {error}
+            </div>
+          )}
+
+          {biometricReady && (
+            <div className="space-y-3">
+              <button
+                type="button"
+                disabled={biometricBusy || submitting}
+                onClick={handleBiometricUnlock}
+                className="w-full min-h-[50px] rounded-xl border border-[#16A37A]/40 bg-[#16A37A]/12 hover:bg-[#16A37A]/20 disabled:opacity-60 px-4 py-3 text-sm font-semibold text-[#16A37A] transition-colors flex items-center justify-center gap-2.5"
+              >
+                <Fingerprint className="h-5 w-5 shrink-0" />
+                <span>
+                  {biometricBusy ? t.appLock.biometricUnlockingBtn : t.appLock.biometricUnlockBtn}
+                </span>
+              </button>
+              <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                <span>{t.appLock.biometricOrUsePin}</span>
+                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              </div>
             </div>
           )}
 

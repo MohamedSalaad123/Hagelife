@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router, type Response } from 'express';
 import { db } from '../db.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
@@ -193,6 +195,25 @@ tasbihRouter.post('/custom-dhikr', async (req: AuthRequest, res: Response) => {
       });
     }
     res.status(201).json({ customDhikrs });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+tasbihRouter.delete('/custom-dhikr/:key', async (req: AuthRequest, res: Response) => {
+  try {
+    const key = asRequiredString(req.params.key, 'Dhikr key', 60);
+    const settings = await db.findOne('Settings', { userId: req.userId! });
+    if (!settings) {
+      res.status(404).json({ error: 'Settings not found' });
+      return;
+    }
+    const customDhikrs = (settings.customDhikrs || []).filter((d) => d.key !== key);
+    await db.updateById('Settings', settings._id, req.userId!, {
+      customDhikrs,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ customDhikrs });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }
@@ -436,5 +457,102 @@ worshipHabitsRouter.put('/quran', async (req: AuthRequest, res: Response) => {
     res.json({ record: created });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+const QURAN_CACHE_DIR = path.resolve(process.cwd(), 'data', 'quran-cache');
+const surahMemoryCache = new Map<number, unknown>();
+
+worshipHabitsRouter.get('/quran/surah/:surahNumber', async (req: AuthRequest, res: Response) => {
+  try {
+    const num = Number(req.params.surahNumber);
+    if (!Number.isInteger(num) || num < 1 || num > 114) {
+      res.status(400).json({ error: 'Surah number must be between 1 and 114' });
+      return;
+    }
+
+    const memHit = surahMemoryCache.get(num);
+    if (memHit) {
+      res.json(memHit);
+      return;
+    }
+
+    const cacheFile = path.join(QURAN_CACHE_DIR, `surah-${num}.json`);
+    if (fs.existsSync(cacheFile)) {
+      try {
+        const cached = JSON.parse(await fs.promises.readFile(cacheFile, 'utf8'));
+        surahMemoryCache.set(num, cached);
+        res.json(cached);
+        return;
+      } catch {
+        // Re-fetch if cache file corrupted
+      }
+    }
+
+    const upstream = await fetch(
+      `https://api.alquran.cloud/v1/surah/${num}/editions/quran-uthmani,so.abduh,en.sahih`,
+      { signal: AbortSignal.timeout(12000) }
+    );
+    if (!upstream.ok) {
+      res.status(502).json({ error: 'Unable to fetch Surah right now' });
+      return;
+    }
+
+    const json = (await upstream.json()) as {
+      code?: number;
+      data?: Array<{
+        number: number;
+        name: string;
+        englishName: string;
+        englishNameTranslation: string;
+        revelationType: 'Meccan' | 'Medinan';
+        numberOfAyahs: number;
+        ayahs: Array<{
+          number: number;
+          numberInSurah: number;
+          text: string;
+          juz: number;
+          page: number;
+        }>;
+      }>;
+    };
+
+    const [ar, so, en] = json.data || [];
+    if (!ar || !Array.isArray(ar.ayahs)) {
+      res.status(502).json({ error: 'Unexpected Quran service response' });
+      return;
+    }
+
+    const payload = {
+      surah: {
+        number: ar.number,
+        name: ar.name,
+        englishName: ar.englishName,
+        englishNameTranslation: ar.englishNameTranslation,
+        revelationType: ar.revelationType,
+        numberOfAyahs: ar.numberOfAyahs,
+      },
+      ayahs: ar.ayahs.map((a, idx) => ({
+        numberInSurah: a.numberInSurah,
+        globalNumber: a.number,
+        arabic: a.text,
+        somali: so?.ayahs?.[idx]?.text || '',
+        english: en?.ayahs?.[idx]?.text || '',
+        juz: a.juz,
+        page: a.page,
+      })),
+    };
+
+    surahMemoryCache.set(num, payload);
+    try {
+      await fs.promises.mkdir(QURAN_CACHE_DIR, { recursive: true });
+      await fs.promises.writeFile(cacheFile, JSON.stringify(payload), 'utf8');
+    } catch {
+      // Non-fatal if cache write fails
+    }
+
+    res.json(payload);
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message || 'Failed to load Surah' });
   }
 });

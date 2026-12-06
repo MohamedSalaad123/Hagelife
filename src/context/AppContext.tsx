@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiRequest, setAuthToken } from '../lib/api.ts';
+import { authenticatePlatformBiometric, enrollPlatformBiometric } from '../lib/biometric.ts';
 import { getBrowserTimezone } from '../lib/format.ts';
 import { getTranslations } from '../lib/i18n.ts';
 import type { CurrencyCode, LanguageCode, ThemeMode, UserProfile, UserSettings } from '../types/index.ts';
@@ -34,6 +35,9 @@ interface AppContextValue {
   logout: () => Promise<void>;
   lockApp: () => void;
   unlockApp: (credential: string) => Promise<void>;
+  unlockAppWithBiometric: () => Promise<void>;
+  enrollBiometric: () => Promise<void>;
+  removeBiometric: () => Promise<void>;
   refreshSession: () => Promise<void>;
   updateSettings: (partial: Partial<UserSettings>) => Promise<UserSettings>;
 }
@@ -68,6 +72,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   },
   autoLockOnLeave: true,
   autoLockMode: 'lock',
+  biometricUnlockEnabled: false,
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -179,6 +184,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore
     }
     setIsLocked(false);
+  };
+
+  const unlockAppWithBiometric = async () => {
+    const res = await authenticatePlatformBiometric(settings.language);
+    setUser(res.user);
+    try {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setIsLocked(false);
+  };
+
+  const enrollBiometric = async () => {
+    const res = await enrollPlatformBiometric(settings.language);
+    setUser(res.user);
+    if (res.settings) {
+      setSettings({ ...DEFAULT_SETTINGS, ...res.settings });
+    } else {
+      setSettings((prev) => ({ ...prev, biometricUnlockEnabled: true }));
+    }
+  };
+
+  const removeBiometric = async () => {
+    const res = await apiRequest<{ ok: boolean; user: UserProfile }>('/api/auth/biometric', {
+      method: 'DELETE',
+    });
+    setUser(res.user);
+    setSettings((prev) => ({ ...prev, biometricUnlockEnabled: false }));
   };
 
   // Auto-lock or sign out immediately whenever the user leaves, minimizes, or closes the app
@@ -333,6 +367,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logout,
         lockApp,
         unlockApp,
+        unlockAppWithBiometric,
+        enrollBiometric,
+        removeBiometric,
         refreshSession,
         updateSettings,
       }}

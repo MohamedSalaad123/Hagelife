@@ -11,6 +11,7 @@ export interface UserProfile {
   phone?: string;
   phoneVerified?: boolean;
   hasAppPin?: boolean;
+  hasBiometricCredential?: boolean;
   bio?: string;
   timezone?: string;
   avatarColor?: string;
@@ -59,6 +60,7 @@ export interface UserSettings {
   adhanPrefs?: AdhanPrefs;
   autoLockOnLeave?: boolean;
   autoLockMode?: 'lock' | 'logout';
+  biometricUnlockEnabled?: boolean;
 }
 
 export type NotificationCategory = 'worship' | 'finance' | 'life' | 'health' | 'custom';

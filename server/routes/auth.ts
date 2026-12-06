@@ -13,6 +13,13 @@ import type { CurrencyCode, UserDoc } from '../models/schemas.ts';
 import { defaultPrayerLocationForTimezone } from '../utils/prayerTimes.ts';
 import { resolveTimezone } from '../utils/timezone.ts';
 import { asCurrency, asRequiredString, asString, sanitizePlainObject } from '../utils/validate.ts';
+import {
+  bufferToBase64Url,
+  createBiometricChallenge,
+  getRpContext,
+  verifyBiometricAssertion,
+  verifyBiometricRegistration,
+} from '../utils/webauthn.ts';
 
 const router = Router();
 
@@ -321,6 +328,7 @@ function serializeUser(user: UserDoc) {
     phone: user.phone || '',
     phoneVerified: Boolean(user.phoneVerified),
     hasAppPin: Boolean(user.appPinHash),
+    hasBiometricCredential: Boolean(user.biometricCredentials && user.biometricCredentials.length > 0),
     bio: user.bio || '',
     timezone: resolveTimezone(user.timezone),
     avatarColor: user.avatarColor || '#16A37A',
@@ -377,6 +385,7 @@ export async function ensureUserDefaults(
       dismissedNotificationKeys: [],
       autoLockOnLeave: true,
       autoLockMode: 'lock',
+      biometricUnlockEnabled: false,
       updatedAt: new Date().toISOString(),
     });
   }
@@ -896,6 +905,239 @@ router.put('/app-pin', requireAuth, async (req: AuthRequest, res: Response) => {
     res.json({ ok: true, user: serializeUser(updated || user) });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/biometric/register-options', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const { rpId } = getRpContext(req);
+    const challenge = createBiometricChallenge(user._id, 'register', rpId);
+
+    res.json({
+      challenge,
+      rp: {
+        name: 'HageLife',
+        id: rpId,
+      },
+      user: {
+        id: bufferToBase64Url(Buffer.from(user._id, 'utf8')),
+        name: user.email,
+        displayName: user.name,
+      },
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },
+        { type: 'public-key', alg: -257 },
+      ],
+      timeout: 90000,
+      attestation: 'none',
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred',
+      },
+      excludeCredentials: (user.biometricCredentials || []).map((c) => ({
+        type: 'public-key',
+        id: c.credentialId,
+      })),
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/biometric/register-verify', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{
+      clientDataJSON?: string;
+      attestationObject?: string;
+      deviceName?: string;
+    }>(req.body);
+    const clientDataJSON = asRequiredString(body.clientDataJSON, 'clientDataJSON', 8000);
+    const attestationObject = asRequiredString(body.attestationObject, 'attestationObject', 32000);
+    const deviceName = asString(body.deviceName, 80);
+
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const verified = verifyBiometricRegistration({
+      userId: user._id,
+      clientDataJSON,
+      attestationObject,
+    });
+
+    const existing = (user.biometricCredentials || []).filter(
+      (c) => c.credentialId !== verified.credentialId
+    );
+    const updatedCreds = [
+      ...existing.slice(-4),
+      {
+        credentialId: verified.credentialId,
+        publicKeyPem: verified.publicKeyPem,
+        alg: verified.alg,
+        counter: verified.counter,
+        deviceName: deviceName || 'Device Biometric',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+
+    const updatedUser = await db.updateById('Users', user._id, null, {
+      biometricCredentials: updatedCreds,
+    });
+
+    const settings = await db.findOne('Settings', { userId: user._id });
+    let updatedSettings = settings;
+    if (settings) {
+      updatedSettings = await db.updateById('Settings', settings._id, user._id, {
+        biometricUnlockEnabled: true,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    res.json({
+      ok: true,
+      user: serializeUser(updatedUser || user),
+      settings: updatedSettings,
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.delete('/biometric', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const updatedUser = await db.updateById('Users', user._id, null, {
+      biometricCredentials: [],
+    });
+
+    const settings = await db.findOne('Settings', { userId: user._id });
+    if (settings) {
+      await db.updateById('Settings', settings._id, user._id, {
+        biometricUnlockEnabled: false,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    res.json({ ok: true, user: serializeUser(updatedUser || user) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/biometric/unlock-options', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const settings = await db.findOne('Settings', { userId: user._id });
+    if (!settings?.biometricUnlockEnabled) {
+      res.status(403).json({
+        error:
+          settings?.language === 'so'
+            ? 'Furiitaanka suulka waa ka xiran yahay Settings-ka.'
+            : 'Fingerprint unlock is disabled in your Settings.',
+      });
+      return;
+    }
+    if (!user.biometricCredentials || user.biometricCredentials.length === 0) {
+      res.status(400).json({
+        error:
+          settings?.language === 'so'
+            ? 'Weli lama diiwaangelin suul qalabkan ah.'
+            : 'No fingerprint is enrolled for this account yet.',
+      });
+      return;
+    }
+
+    const { rpId } = getRpContext(req);
+    const challenge = createBiometricChallenge(user._id, 'unlock', rpId);
+
+    res.json({
+      challenge,
+      rpId,
+      timeout: 60000,
+      userVerification: 'required',
+      allowCredentials: user.biometricCredentials.map((c) => ({
+        type: 'public-key',
+        id: c.credentialId,
+      })),
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/biometric/unlock-verify', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{
+      credentialId?: string;
+      clientDataJSON?: string;
+      authenticatorData?: string;
+      signature?: string;
+    }>(req.body);
+    const credentialId = asRequiredString(body.credentialId, 'credentialId', 1024);
+    const clientDataJSON = asRequiredString(body.clientDataJSON, 'clientDataJSON', 8000);
+    const authenticatorData = asRequiredString(body.authenticatorData, 'authenticatorData', 4000);
+    const signature = asRequiredString(body.signature, 'signature', 4000);
+
+    const user = await db.findById('Users', req.userId!);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const settings = await db.findOne('Settings', { userId: user._id });
+    if (!settings?.biometricUnlockEnabled) {
+      res.status(403).json({
+        error:
+          settings?.language === 'so'
+            ? 'Furiitaanka suulka waa ka xiran yahay Settings-ka.'
+            : 'Fingerprint unlock is disabled in your Settings.',
+      });
+      return;
+    }
+
+    const creds = user.biometricCredentials || [];
+    const matched = creds.find((c) => c.credentialId === credentialId);
+    if (!matched) {
+      res.status(401).json({ error: 'Unrecognized biometric credential' });
+      return;
+    }
+
+    const { newCounter } = verifyBiometricAssertion({
+      userId: user._id,
+      clientDataJSON,
+      authenticatorData,
+      signature,
+      storedPublicKeyPem: matched.publicKeyPem,
+      storedAlg: matched.alg,
+      storedCounter: matched.counter,
+    });
+
+    const updatedCreds = creds.map((c) =>
+      c.credentialId === credentialId ? { ...c, counter: newCounter } : c
+    );
+    const updatedUser = await db.updateById('Users', user._id, null, {
+      biometricCredentials: updatedCreds,
+    });
+
+    res.json({ ok: true, user: serializeUser(updatedUser || user) });
+  } catch (err) {
+    res.status(401).json({ error: (err as Error).message });
   }
 });
 

@@ -3,6 +3,15 @@ import mongoose, { Schema } from 'mongoose';
 export type CurrencyCode = 'USD' | 'SOS' | 'EUR' | 'GBP' | 'KES' | 'SAR' | 'AED';
 const CURRENCY_ENUM = ['USD', 'SOS', 'EUR', 'GBP', 'KES', 'SAR', 'AED'];
 
+export interface BiometricCredentialDoc {
+  credentialId: string;
+  publicKeyPem: string;
+  alg: number;
+  counter: number;
+  deviceName?: string;
+  createdAt: string;
+}
+
 export interface UserDoc {
   _id: string;
   name: string;
@@ -10,6 +19,7 @@ export interface UserDoc {
   email: string;
   passwordHash: string;
   appPinHash?: string;
+  biometricCredentials?: BiometricCredentialDoc[];
   country?: string;
   phone?: string;
   phoneVerified?: boolean;
@@ -302,6 +312,7 @@ export interface SettingsDoc {
   dismissedNotificationKeys?: string[];
   autoLockOnLeave?: boolean;
   autoLockMode?: 'lock' | 'logout';
+  biometricUnlockEnabled?: boolean;
   updatedAt: string;
 }
 
@@ -311,6 +322,19 @@ const userSchema = new Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   appPinHash: { type: String, default: '' },
+  biometricCredentials: {
+    type: [
+      {
+        credentialId: { type: String, required: true },
+        publicKeyPem: { type: String, required: true },
+        alg: { type: Number, required: true },
+        counter: { type: Number, default: 0 },
+        deviceName: { type: String, default: '' },
+        createdAt: { type: String, required: true },
+      },
+    ],
+    default: [],
+  },
   country: { type: String, default: '' },
   phone: { type: String, default: '' },
   phoneVerified: { type: Boolean, default: false },
@@ -589,6 +613,7 @@ const settingsSchema = new Schema({
   },
   autoLockOnLeave: { type: Boolean, default: true },
   autoLockMode: { type: String, enum: ['lock', 'logout'], default: 'lock' },
+  biometricUnlockEnabled: { type: Boolean, default: false },
   updatedAt: { type: String, required: true },
 });
 

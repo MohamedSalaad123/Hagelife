@@ -22,9 +22,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { AdhkarPanel } from '../components/AdhkarPanel.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { QuranReaderPanel } from '../components/QuranReaderPanel.tsx';
 import { useApp } from '../context/AppContext.tsx';
 import { useNotifications } from '../context/NotificationContext.tsx';
+import type { AdhkarCategory, AdhkarEntry } from '../data/adhkarData.ts';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import {
   clearCustomAdhanBlob,
@@ -51,7 +54,7 @@ import type {
   QuranDayRecord,
 } from '../types/index.ts';
 
-type WorshipTab = 'tasbih' | 'prayers' | 'habits';
+type WorshipTab = 'tasbih' | 'quran' | 'prayers' | 'habits';
 
 interface DhikrOption {
   key: string;
@@ -63,7 +66,10 @@ const DEFAULT_DHIKRS: DhikrOption[] = [
   { key: 'subhanallah', label: 'SubhanAllah', arabic: 'سُبْحَانَ ٱللَّٰهِ' },
   { key: 'alhamdulillah', label: 'Alhamdulillah', arabic: 'ٱلْحَمْدُ لِلَّٰهِ' },
   { key: 'allahuakbar', label: 'Allahu Akbar', arabic: 'ٱللَّٰهُ أَكْبَرُ' },
+  { key: 'tahlil', label: 'La ilaha illallah', arabic: 'لَا إِلَٰهَ إِلَّا ٱللَّٰهُ' },
   { key: 'astaghfirullah', label: 'Astaghfirullah', arabic: 'أَسْتَغْفِرُ ٱللَّٰهَ' },
+  { key: 'subhanallahi_bihamdihi', label: 'SubhanAllahi wa bihamdihi', arabic: 'سُبْحَانَ ٱللَّٰهِ وَبِحَمْدِهِ' },
+  { key: 'hawqalah', label: 'La hawla wa la quwwata', arabic: 'لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِٱللَّٰهِ' },
   { key: 'salawat', label: 'Salawat upon Prophet ﷺ', arabic: 'ٱللَّٰهُمَّ صَلِّ عَلَىٰ مُحَمَّدٍ' },
 ];
 
@@ -97,8 +103,11 @@ export const WorshipPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = searchParams.get('tab');
   const [tab, setTab] = useState<WorshipTab>(
-    initialTab === 'prayers' || initialTab === 'habits' ? initialTab : 'tasbih'
+    initialTab === 'quran' || initialTab === 'prayers' || initialTab === 'habits'
+      ? initialTab
+      : 'tasbih'
   );
+  const [tasbihSection, setTasbihSection] = useState<'counter' | 'adhkar'>('counter');
   const [date, setDate] = useState(getTodayMogadishu(settings.timezone));
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -109,7 +118,12 @@ export const WorshipPage: React.FC = () => {
 
   useEffect(() => {
     const paramTab = searchParams.get('tab');
-    if (paramTab === 'prayers' || paramTab === 'habits' || paramTab === 'tasbih') {
+    if (
+      paramTab === 'quran' ||
+      paramTab === 'prayers' ||
+      paramTab === 'habits' ||
+      paramTab === 'tasbih'
+    ) {
       setTab(paramTab);
     }
   }, [searchParams]);
@@ -125,6 +139,10 @@ export const WorshipPage: React.FC = () => {
 
   // Tasbih state
   const [selectedDhikr, setSelectedDhikr] = useState<string>('subhanallah');
+  const [cycleSize, setCycleSize] = useState<number>(33);
+  const [sunnahFlow, setSunnahFlow] = useState<boolean>(false);
+  const [sunnahStepCount, setSunnahStepCount] = useState<number>(0);
+  const [adhkarPreviewDhikr, setAdhkarPreviewDhikr] = useState<DhikrOption | null>(null);
   const [todayByDhikr, setTodayByDhikr] = useState<Record<string, number>>({});
   const [lifetimeByDhikr, setLifetimeByDhikr] = useState<Record<string, number>>({});
   const [todayTotal, setTodayTotal] = useState(0);
@@ -132,6 +150,7 @@ export const WorshipPage: React.FC = () => {
   const [tasbihHistory, setTasbihHistory] = useState<Array<{ date: string; count: number }>>([]);
   const [customDhikrs, setCustomDhikrs] = useState<DhikrOption[]>([]);
   const [customLabel, setCustomLabel] = useState('');
+  const [customArabic, setCustomArabic] = useState('');
   const [customTargetInput, setCustomTargetInput] = useState(String(settings.dailyTasbihTarget));
   const [pendingOps, setPendingOps] = useState<OfflineTasbihOp[]>(readOfflineQueue);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -172,7 +191,15 @@ export const WorshipPage: React.FC = () => {
   const [islamicNotes, setIslamicNotes] = useState<NoteItem[]>([]);
   const [newIslamicNote, setNewIslamicNote] = useState({ title: '', content: '' });
 
-  const allDhikrs = [...DEFAULT_DHIKRS, ...customDhikrs];
+  const allDhikrs = [
+    ...DEFAULT_DHIKRS,
+    ...customDhikrs,
+    ...(adhkarPreviewDhikr &&
+    !DEFAULT_DHIKRS.some((d) => d.key === adhkarPreviewDhikr.key) &&
+    !customDhikrs.some((d) => d.key === adhkarPreviewDhikr.key)
+      ? [adhkarPreviewDhikr]
+      : []),
+  ];
   const activeDhikr = allDhikrs.find((d) => d.key === selectedDhikr) || DEFAULT_DHIKRS[0];
 
   const loadTasbih = useCallback(async () => {
@@ -263,41 +290,101 @@ export const WorshipPage: React.FC = () => {
     }
   }, [isOnline, pendingOps.length, syncOfflineQueue]);
 
+  const recordDhikrIncrement = useCallback(
+    async (dhikrKey: string, dhikrLabel: string) => {
+      const op: OfflineTasbihOp = {
+        clientOpId: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+        dhikrKey,
+        dhikrLabel,
+        delta: 1,
+        date,
+      };
+
+      setTodayByDhikr((prev) => ({ ...prev, [op.dhikrKey]: (prev[op.dhikrKey] || 0) + 1 }));
+      setLifetimeByDhikr((prev) => ({ ...prev, [op.dhikrKey]: (prev[op.dhikrKey] || 0) + 1 }));
+      setTodayTotal((prev) => prev + 1);
+      setLifetimeTotal((prev) => prev + 1);
+
+      if (!navigator.onLine) {
+        const nextQueue = [...readOfflineQueue(), op];
+        writeOfflineQueue(nextQueue);
+        setPendingOps(nextQueue);
+        return;
+      }
+
+      try {
+        await apiRequest('/api/tasbih/increment', {
+          method: 'POST',
+          body: JSON.stringify(op),
+        });
+      } catch {
+        const nextQueue = [...readOfflineQueue(), op];
+        writeOfflineQueue(nextQueue);
+        setPendingOps(nextQueue);
+      }
+    },
+    [date]
+  );
+
   const handleTapTasbih = async () => {
+    const currentForDhikr = todayByDhikr[activeDhikr.key] || 0;
+    const hitCycleEnd = cycleSize > 0 && (currentForDhikr + 1) % cycleSize === 0;
     if (settings.vibrationEnabled && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(15);
+      navigator.vibrate(hitCycleEnd ? [22, 45, 22] : 15);
     }
 
-    const op: OfflineTasbihOp = {
-      clientOpId: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-      dhikrKey: activeDhikr.key,
-      dhikrLabel: activeDhikr.label,
-      delta: 1,
-      date,
-    };
+    await recordDhikrIncrement(activeDhikr.key, activeDhikr.label);
 
-    // Optimistic immediate UI update
-    setTodayByDhikr((prev) => ({ ...prev, [op.dhikrKey]: (prev[op.dhikrKey] || 0) + 1 }));
-    setLifetimeByDhikr((prev) => ({ ...prev, [op.dhikrKey]: (prev[op.dhikrKey] || 0) + 1 }));
-    setTodayTotal((prev) => prev + 1);
-    setLifetimeTotal((prev) => prev + 1);
-
-    if (!navigator.onLine) {
-      const nextQueue = [...readOfflineQueue(), op];
-      writeOfflineQueue(nextQueue);
-      setPendingOps(nextQueue);
-      return;
+    if (sunnahFlow) {
+      const nextStep = sunnahStepCount + 1;
+      if (selectedDhikr === 'subhanallah' && nextStep >= 33) {
+        setSelectedDhikr('alhamdulillah');
+        setSunnahStepCount(0);
+      } else if (selectedDhikr === 'alhamdulillah' && nextStep >= 33) {
+        setSelectedDhikr('allahuakbar');
+        setSunnahStepCount(0);
+      } else if (selectedDhikr === 'allahuakbar' && nextStep >= 33) {
+        setSelectedDhikr('tahlil');
+        setSunnahStepCount(0);
+      } else if (selectedDhikr === 'tahlil' && nextStep >= 1) {
+        setSunnahFlow(false);
+        setSunnahStepCount(0);
+      } else {
+        setSunnahStepCount(nextStep);
+      }
     }
+  };
 
-    try {
-      await apiRequest('/api/tasbih/increment', {
-        method: 'POST',
-        body: JSON.stringify(op),
+  const handleCountAdhkarItem = async (entry: AdhkarEntry) => {
+    await recordDhikrIncrement(
+      `adhkar_${entry.id}`,
+      language === 'so' ? entry.titleSo : entry.titleEn
+    );
+  };
+
+  const handleSendAdhkarToTasbih = (entry: AdhkarEntry) => {
+    const key = `adhkar_${entry.id}`;
+    const label = language === 'so' ? entry.titleSo : entry.titleEn;
+    setAdhkarPreviewDhikr({ key, label, arabic: entry.arabic });
+    setSelectedDhikr(key);
+    setSunnahFlow(false);
+    setCycleSize(entry.repeat > 1 ? entry.repeat : 33);
+    setTasbihSection('counter');
+  };
+
+  const handleAdhkarCategoryComplete = async (cat: AdhkarCategory) => {
+    if (cat === 'morning' && !quranRecord.morningAdhkar) {
+      await apiRequest('/api/worship/quran', {
+        method: 'PUT',
+        body: JSON.stringify({ ...quranRecord, date, morningAdhkar: true }),
       });
-    } catch {
-      const nextQueue = [...readOfflineQueue(), op];
-      writeOfflineQueue(nextQueue);
-      setPendingOps(nextQueue);
+      await loadIslamicHabits();
+    } else if (cat === 'evening' && !quranRecord.eveningAdhkar) {
+      await apiRequest('/api/worship/quran', {
+        method: 'PUT',
+        body: JSON.stringify({ ...quranRecord, date, eveningAdhkar: true }),
+      });
+      await loadIslamicHabits();
     }
   };
 
@@ -315,10 +402,25 @@ export const WorshipPage: React.FC = () => {
     if (!customLabel.trim()) return;
     const res = await apiRequest<{ customDhikrs: DhikrOption[] }>('/api/tasbih/custom-dhikr', {
       method: 'POST',
-      body: JSON.stringify({ label: customLabel.trim() }),
+      body: JSON.stringify({
+        label: customLabel.trim(),
+        arabic: customArabic.trim() || undefined,
+      }),
     });
     setCustomDhikrs(res.customDhikrs);
     setCustomLabel('');
+    setCustomArabic('');
+  };
+
+  const handleDeleteCustomDhikr = async (key: string) => {
+    const res = await apiRequest<{ customDhikrs: DhikrOption[] }>(
+      `/api/tasbih/custom-dhikr/${encodeURIComponent(key)}`,
+      { method: 'DELETE' }
+    );
+    setCustomDhikrs(res.customDhikrs);
+    if (selectedDhikr === key) {
+      setSelectedDhikr('subhanallah');
+    }
   };
 
   const handleTargetChange = async (target: number) => {
@@ -513,8 +615,8 @@ export const WorshipPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-[#1B2638] p-1 border border-slate-200 dark:border-slate-800 w-fit">
-        {(['tasbih', 'prayers', 'habits'] as const).map((key) => (
+      <div className="flex items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-[#1B2638] p-1 border border-slate-200 dark:border-slate-800 w-full sm:w-fit overflow-x-auto">
+        {(['tasbih', 'quran', 'prayers', 'habits'] as const).map((key) => (
           <button
             key={key}
             type="button"
@@ -539,187 +641,413 @@ export const WorshipPage: React.FC = () => {
         </div>
       )}
 
-      {/* TASBIH TAB */}
+      {/* TASBIH & ADHKAR TAB */}
       {tab === 'tasbih' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Main Digital Counter */}
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 flex flex-col items-center">
-            {/* Dhikr Selector */}
-            <div className="flex flex-wrap justify-center gap-2 mb-6">
-              {allDhikrs.map((d) => (
-                <button
-                  key={d.key}
-                  type="button"
-                  onClick={() => setSelectedDhikr(d.key)}
-                  className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition-colors ${
-                    selectedDhikr === d.key
-                      ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-
-            {activeDhikr.arabic && (
-              <div className="text-2xl sm:text-3xl font-semibold text-[#D6A84B] mb-2" dir="rtl">
-                {activeDhikr.arabic}
-              </div>
-            )}
-            <div className="text-sm font-medium text-slate-500 dark:text-slate-400">
-              {activeDhikr.label}
-            </div>
-
-            {/* Large Digital Display */}
-            <div className="my-5 font-mono text-6xl sm:text-7xl font-bold tabular-nums tracking-tight text-[#101827] dark:text-white">
-              {activeCount.toLocaleString()}
-            </div>
-
-            {/* Progress toward Daily Target */}
-            <div className="w-full max-w-md space-y-1.5 mb-6">
-              <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>{t.worship.todayTotal}: <strong className="font-mono text-[#16A37A]">{todayTotal.toLocaleString()}</strong></span>
-                <span className="font-mono">{t.worship.dailyTarget}: {target.toLocaleString()} ({pct}%)</span>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                <div className="h-full bg-[#16A37A] transition-all" style={{ width: `${pct}%` }} />
-              </div>
-            </div>
-
-            {/* Big Clickable Counting Button */}
-            <button
-              type="button"
-              onClick={handleTapTasbih}
-              className="w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-[#16A37A] hover:bg-[#138a67] active:scale-[0.97] text-white shadow-lg shadow-[#16A37A]/25 flex flex-col items-center justify-center gap-2 transition-transform select-none focus:outline-none focus:ring-4 focus:ring-[#16A37A]/40"
-            >
-              <MoonStar className="h-9 w-9 text-[#D6A84B]" />
-              <span className="font-display text-base font-bold">{t.worship.tapToCount}</span>
-            </button>
-
-            {/* Controls Row */}
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <div className="space-y-5">
+          {/* Sub-switcher: Digital Tasbih Counter vs Adhkar Collection */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1 rounded-xl bg-white dark:bg-[#1B2638] p-1 border border-slate-200 dark:border-slate-800 w-fit">
               <button
                 type="button"
-                onClick={() => setConfirmReset(true)}
-                className="min-h-[40px] flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{t.worship.resetCounter}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => updateSettings({ vibrationEnabled: !settings.vibrationEnabled })}
-                className={`min-h-[40px] flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
-                  settings.vibrationEnabled
-                    ? 'border-[#16A37A] text-[#16A37A] bg-[#16A37A]/10'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                onClick={() => setTasbihSection('counter')}
+                className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                  tasbihSection === 'counter'
+                    ? 'bg-[#16A37A] text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                 }`}
               >
-                <Vibrate className="h-3.5 w-3.5" />
-                <span>{t.worship.vibration}</span>
+                {t.worship.tasbihSubTab}
               </button>
-
-              {pendingOps.length > 0 && (
-                <button
-                  type="button"
-                  onClick={syncOfflineQueue}
-                  className="min-h-[40px] flex items-center gap-1.5 rounded-xl bg-[#D6A84B] px-3.5 py-2 text-xs font-semibold text-[#101827]"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>{t.worship.syncNow} ({pendingOps.length})</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setTasbihSection('adhkar')}
+                className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                  tasbihSection === 'adhkar'
+                    ? 'bg-[#16A37A] text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {t.worship.adhkarSubTab}
+              </button>
             </div>
+
+            {tasbihSection === 'counter' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!sunnahFlow) {
+                    setSunnahFlow(true);
+                    setSunnahStepCount(0);
+                    setCycleSize(33);
+                    setSelectedDhikr('subhanallah');
+                  } else {
+                    setSunnahFlow(false);
+                  }
+                }}
+                className={`min-h-[36px] rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                  sunnahFlow
+                    ? 'border-[#D6A84B] bg-[#D6A84B]/15 text-[#D6A84B]'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] text-slate-600 dark:text-slate-300 hover:border-[#D6A84B]/60'
+                }`}
+              >
+                {sunnahFlow ? t.worship.sunnah33Active : t.worship.sunnah33Flow}
+              </button>
+            )}
           </div>
 
-          {/* Right Sidebar: Targets, Per-Dhikr Stats, Custom Dhikr & History */}
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-sm font-semibold text-[#101827] dark:text-white">{t.worship.lifetimeTotal}</h2>
-                <span className="font-mono text-xl font-bold tabular-nums text-[#D6A84B]">
-                  {lifetimeTotal.toLocaleString()}
-                </span>
-              </div>
+          {tasbihSection === 'adhkar' ? (
+            <AdhkarPanel
+              date={date}
+              language={language}
+              vibrationEnabled={settings.vibrationEnabled}
+              onCountTap={handleCountAdhkarItem}
+              onSendToTasbih={handleSendAdhkarToTasbih}
+              onCategoryComplete={handleAdhkarCategoryComplete}
+            />
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Main Digital Counter */}
+              <div className="lg:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 flex flex-col items-center">
+                {/* Dhikr Selector */}
+                <div className="flex flex-wrap justify-center gap-2 mb-5">
+                  {allDhikrs.map((d) => (
+                    <button
+                      key={d.key}
+                      type="button"
+                      onClick={() => {
+                        setSunnahFlow(false);
+                        setSelectedDhikr(d.key);
+                      }}
+                      className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold border transition-colors ${
+                        selectedDhikr === d.key
+                          ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
 
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-                  {t.worship.dailyTarget}
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {[100, 500, 1000].map((val) => (
+                {/* Cycle Target Preset Selector */}
+                <div className="flex flex-wrap items-center justify-center gap-1.5 mb-5">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+                    {t.worship.cycleTargetLabel}:
+                  </span>
+                  {[33, 99, 100, 0].map((val) => (
                     <button
                       key={val}
                       type="button"
-                      onClick={() => handleTargetChange(val)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border ${
-                        target === val
-                          ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      onClick={() => {
+                        setSunnahFlow(false);
+                        setCycleSize(val);
+                      }}
+                      className={`min-h-[30px] px-2.5 rounded-lg text-xs font-mono font-semibold border transition-colors ${
+                        cycleSize === val
+                          ? 'border-[#D6A84B] bg-[#D6A84B]/15 text-[#D6A84B]'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {val}
+                      {val === 0 ? '∞' : val}
                     </button>
                   ))}
-                  <input
-                    type="number"
-                    min="1"
-                    value={customTargetInput}
-                    onChange={(e) => setCustomTargetInput(e.target.value)}
-                    onBlur={() => {
-                      const n = Number(customTargetInput);
-                      if (n > 0) handleTargetChange(n);
-                    }}
-                    className="w-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-2 py-1 text-xs font-mono"
-                  />
+                </div>
+
+                {activeDhikr.arabic && (
+                  <div
+                    className="text-center text-2xl sm:text-3xl font-semibold text-[#D6A84B] mb-2 leading-relaxed max-w-xl"
+                    dir="rtl"
+                  >
+                    {activeDhikr.arabic}
+                  </div>
+                )}
+                <div className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                  {activeDhikr.label}
+                </div>
+
+                {/* Large Digital Display + Cycle Counter */}
+                {(() => {
+                  const activeCycleTarget = sunnahFlow && selectedDhikr === 'tahlil' ? 1 : cycleSize;
+                  const cycleRemainder =
+                    activeCycleTarget > 0
+                      ? sunnahFlow
+                        ? sunnahStepCount
+                        : activeCount % activeCycleTarget
+                      : activeCount;
+                  const completedCycles =
+                    activeCycleTarget > 0 ? Math.floor(activeCount / activeCycleTarget) : 0;
+                  const ringPct =
+                    activeCycleTarget > 0
+                      ? Math.min(100, Math.round((cycleRemainder / activeCycleTarget) * 100))
+                      : pct;
+                  const radius = 104;
+                  const circumference = 2 * Math.PI * radius;
+                  const dashOffset = circumference - (ringPct / 100) * circumference;
+
+                  return (
+                    <>
+                      <div className="mt-4 mb-2 flex items-baseline gap-3">
+                        <span className="font-mono text-5xl sm:text-6xl font-bold tabular-nums tracking-tight text-[#101827] dark:text-white">
+                          {activeCount.toLocaleString()}
+                        </span>
+                        {activeCycleTarget > 0 && (
+                          <span className="font-mono text-sm font-semibold text-[#D6A84B]">
+                            ({cycleRemainder}/{activeCycleTarget})
+                          </span>
+                        )}
+                      </div>
+
+                      {completedCycles > 0 && activeCycleTarget > 0 && (
+                        <div className="mb-3 text-xs font-medium text-[#16A37A]">
+                          {t.worship.completedCycles}: <strong className="font-mono">{completedCycles}×</strong>
+                        </div>
+                      )}
+
+                      {/* Progress toward Daily Target */}
+                      <div className="w-full max-w-md space-y-1.5 mb-6">
+                        <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                          <span>
+                            {t.worship.todayTotal}:{' '}
+                            <strong className="font-mono text-[#16A37A]">
+                              {todayTotal.toLocaleString()}
+                            </strong>
+                          </span>
+                          <span className="font-mono">
+                            {t.worship.dailyTarget}: {target.toLocaleString()} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div className="h-full bg-[#16A37A] transition-all" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+
+                      {/* Big Clickable Circular Bead Button with SVG Progress Ring */}
+                      <div className="relative flex items-center justify-center w-56 h-56 sm:w-60 sm:h-60">
+                        <svg
+                          className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+                          viewBox="0 0 224 224"
+                        >
+                          <circle
+                            cx="112"
+                            cy="112"
+                            r={radius}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="8"
+                            className="text-slate-200/80 dark:text-slate-800"
+                          />
+                          <circle
+                            cx="112"
+                            cy="112"
+                            r={radius}
+                            fill="none"
+                            stroke="#D6A84B"
+                            strokeWidth="8"
+                            strokeLinecap="round"
+                            strokeDasharray={circumference}
+                            strokeDashoffset={dashOffset}
+                            className="transition-all duration-200"
+                          />
+                        </svg>
+                        <button
+                          type="button"
+                          onClick={handleTapTasbih}
+                          className="w-44 h-44 sm:w-48 sm:h-48 rounded-full bg-[#16A37A] hover:bg-[#138a67] active:scale-[0.96] text-white shadow-lg shadow-[#16A37A]/25 flex flex-col items-center justify-center gap-2 transition-transform select-none focus:outline-none focus:ring-4 focus:ring-[#16A37A]/40"
+                        >
+                          <MoonStar className="h-9 w-9 text-[#D6A84B]" />
+                          <span className="font-display text-base font-bold">{t.worship.tapToCount}</span>
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {/* Controls Row */}
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="min-h-[40px] flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>{t.worship.resetCounter}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ vibrationEnabled: !settings.vibrationEnabled })}
+                    className={`min-h-[40px] flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
+                      settings.vibrationEnabled
+                        ? 'border-[#16A37A] text-[#16A37A] bg-[#16A37A]/10'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                    }`}
+                  >
+                    <Vibrate className="h-3.5 w-3.5" />
+                    <span>{t.worship.vibration}</span>
+                  </button>
+
+                  {pendingOps.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={syncOfflineQueue}
+                      className="min-h-[40px] flex items-center gap-1.5 rounded-xl bg-[#D6A84B] px-3.5 py-2 text-xs font-semibold text-[#101827]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>
+                        {t.worship.syncNow} ({pendingOps.length})
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Sidebar: Targets, Per-Dhikr Stats, Custom Dhikr & History */}
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-sm font-semibold text-[#101827] dark:text-white">
+                      {t.worship.lifetimeTotal}
+                    </h2>
+                    <span className="font-mono text-xl font-bold tabular-nums text-[#D6A84B]">
+                      {lifetimeTotal.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                      {t.worship.dailyTarget}
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[100, 500, 1000].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => handleTargetChange(val)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border ${
+                            target === val
+                              ? 'border-[#16A37A] bg-[#16A37A]/15 text-[#16A37A]'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min="1"
+                        value={customTargetInput}
+                        onChange={(e) => setCustomTargetInput(e.target.value)}
+                        onBlur={() => {
+                          const n = Number(customTargetInput);
+                          if (n > 0) handleTargetChange(n);
+                        }}
+                        className="w-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-2 py-1 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 space-y-2.5">
+                  <h2 className="font-display text-sm font-semibold text-[#101827] dark:text-white">
+                    {language === 'so' ? 'Tirada Dikriga' : 'Counts by Dhikr'}
+                  </h2>
+                  {allDhikrs.map((d) => {
+                    const isCustom = customDhikrs.some((c) => c.key === d.key);
+                    return (
+                      <div key={d.key} className="flex items-center justify-between gap-2 text-xs py-1">
+                        <span className="text-slate-700 dark:text-slate-200 truncate">{d.label}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {(todayByDhikr[d.key] || 0).toLocaleString()} ·{' '}
+                            {(lifetimeByDhikr[d.key] || 0).toLocaleString()}
+                          </span>
+                          {isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomDhikr(d.key)}
+                              className="text-slate-400 hover:text-rose-500"
+                              aria-label="Delete custom dhikr"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <form
+                    onSubmit={handleAddCustomDhikr}
+                    className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800"
+                  >
+                    <input
+                      type="text"
+                      placeholder={t.worship.addCustomDhikr}
+                      value={customLabel}
+                      onChange={(e) => setCustomLabel(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        dir="rtl"
+                        placeholder={t.worship.addCustomArabic}
+                        value={customArabic}
+                        onChange={(e) => setCustomArabic(e.target.value)}
+                        className="flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[38px] rounded-xl bg-[#16A37A] px-3 text-xs font-semibold text-white"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5">
+                  <h2 className="font-display text-sm font-semibold text-[#101827] dark:text-white mb-2">
+                    {language === 'so' ? 'Taariikhda Maalinlaha' : 'Daily History'}
+                  </h2>
+                  {tasbihHistory.length === 0 ? (
+                    <p className="text-xs text-slate-500">{t.finance.noRecords}</p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {tasbihHistory.map((h) => (
+                        <div key={h.date} className="flex justify-between text-xs">
+                          <span className="text-slate-500 dark:text-slate-400">{h.date}</span>
+                          <span className="font-mono font-semibold tabular-nums text-[#16A37A]">
+                            {h.count.toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
-
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 space-y-2.5">
-              <h2 className="font-display text-sm font-semibold text-[#101827] dark:text-white">Counts by Dhikr</h2>
-              {allDhikrs.map((d) => (
-                <div key={d.key} className="flex items-center justify-between text-xs py-1">
-                  <span className="text-slate-700 dark:text-slate-200 truncate">{d.label}</span>
-                  <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    {(todayByDhikr[d.key] || 0).toLocaleString()} today · {(lifetimeByDhikr[d.key] || 0).toLocaleString()} total
-                  </span>
-                </div>
-              ))}
-
-              <form onSubmit={handleAddCustomDhikr} className="flex gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <input
-                  type="text"
-                  placeholder={t.worship.addCustomDhikr}
-                  value={customLabel}
-                  onChange={(e) => setCustomLabel(e.target.value)}
-                  className="flex-1 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-xs"
-                />
-                <button type="submit" className="min-h-[38px] rounded-xl bg-[#16A37A] px-3 text-xs font-semibold text-white">
-                  <Plus className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5">
-              <h2 className="font-display text-sm font-semibold text-[#101827] dark:text-white mb-2">Daily History</h2>
-              {tasbihHistory.length === 0 ? (
-                <p className="text-xs text-slate-500">{t.finance.noRecords}</p>
-              ) : (
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {tasbihHistory.map((h) => (
-                    <div key={h.date} className="flex justify-between text-xs">
-                      <span className="text-slate-500 dark:text-slate-400">{h.date}</span>
-                      <span className="font-mono font-semibold tabular-nums text-[#16A37A]">{h.count.toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          )}
         </div>
+      )}
+
+      {/* HOLY QURAN TAB */}
+      {tab === 'quran' && (
+        <QuranReaderPanel
+          language={language}
+          onLogReading={async (surahName, estimatedPages) => {
+            await apiRequest('/api/worship/quran', {
+              method: 'PUT',
+              body: JSON.stringify({
+                ...quranRecord,
+                date,
+                surah: surahName,
+                pagesRead: (quranRecord.pagesRead || 0) + estimatedPages,
+              }),
+            });
+            await loadIslamicHabits();
+          }}
+        />
       )}
 
       {/* PRAYERS TAB */}

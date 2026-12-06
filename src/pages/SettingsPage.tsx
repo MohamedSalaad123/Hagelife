@@ -3,6 +3,7 @@ import {
   Bell,
   Database,
   Download,
+  Fingerprint,
   Lock,
   LogOut,
   Phone,
@@ -30,7 +31,18 @@ import type { CurrencyCode, LanguageCode, ThemeMode } from '../types/index.ts';
 const AVATAR_COLORS = ['#16A37A', '#D6A84B', '#2563EB', '#7C3AED', '#DB2777', '#0D9488'];
 
 export const SettingsPage: React.FC = () => {
-  const { user, settings, dbMode, t, updateSettings, refreshSession, lockApp, logout } = useApp();
+  const {
+    user,
+    settings,
+    dbMode,
+    t,
+    updateSettings,
+    refreshSession,
+    lockApp,
+    enrollBiometric,
+    removeBiometric,
+    logout,
+  } = useApp();
   const {
     preferences: notifPrefs,
     browserPermission,
@@ -79,6 +91,7 @@ export const SettingsPage: React.FC = () => {
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pinForm, setPinForm] = useState({ pin: '', currentPassword: '' });
   const [savingPin, setSavingPin] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
 
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDemo, setConfirmDemo] = useState(false);
@@ -192,6 +205,55 @@ export const SettingsPage: React.FC = () => {
       setError((err as Error).message);
     } finally {
       setSavingPin(false);
+    }
+  };
+
+  const biometricActive = Boolean(settings.biometricUnlockEnabled && user?.hasBiometricCredential);
+
+  const handleToggleBiometric = async () => {
+    setError(null);
+    setBiometricBusy(true);
+    try {
+      if (biometricActive) {
+        await updateSettings({ biometricUnlockEnabled: false });
+        showStatus(t.appLock.biometricDisabledMsg);
+      } else if (user?.hasBiometricCredential) {
+        await updateSettings({ biometricUnlockEnabled: true });
+        showStatus(t.appLock.biometricSavedMsg);
+      } else {
+        await enrollBiometric();
+        showStatus(t.appLock.biometricSavedMsg);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const handleEnrollAnotherBiometric = async () => {
+    setError(null);
+    setBiometricBusy(true);
+    try {
+      await enrollBiometric();
+      showStatus(t.appLock.biometricSavedMsg);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const handleRemoveBiometric = async () => {
+    setError(null);
+    setBiometricBusy(true);
+    try {
+      await removeBiometric();
+      showStatus(t.appLock.biometricRemovedMsg);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBiometricBusy(false);
     }
   };
 
@@ -600,6 +662,80 @@ export const SettingsPage: React.FC = () => {
                 )}
               </div>
             </form>
+
+            {/* Fingerprint / Biometric Unlock Toggle & Device Registration */}
+            <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Fingerprint className="h-4 w-4 text-[#16A37A]" />
+                    <h4 className="text-sm font-semibold text-[#101827] dark:text-white">
+                      {t.appLock.biometricTitle}
+                    </h4>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                        biometricActive
+                          ? 'bg-[#16A37A]/15 text-[#16A37A]'
+                          : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {biometricActive ? t.appLock.biometricActiveBadge : t.appLock.biometricOffBadge}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {t.appLock.biometricDesc}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={biometricBusy}
+                  onClick={handleToggleBiometric}
+                  aria-label={t.appLock.biometricToggle}
+                  className={`relative h-6 w-11 rounded-full transition-colors shrink-0 disabled:opacity-60 ${
+                    biometricActive ? 'bg-[#16A37A]' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                      biometricActive ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={biometricBusy}
+                  onClick={handleEnrollAnotherBiometric}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-[#16A37A] hover:bg-[#138a67] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white"
+                >
+                  <Fingerprint className="h-3.5 w-3.5" />
+                  <span>
+                    {biometricBusy
+                      ? t.appLock.biometricEnrolling
+                      : user?.hasBiometricCredential
+                      ? t.appLock.biometricAddDeviceBtn
+                      : t.appLock.biometricEnrollBtn}
+                  </span>
+                </button>
+                {user?.hasBiometricCredential && (
+                  <button
+                    type="button"
+                    disabled={biometricBusy}
+                    onClick={handleRemoveBiometric}
+                    className="min-h-[38px] rounded-xl border border-red-500/30 px-3.5 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/10 disabled:opacity-60"
+                  >
+                    {t.appLock.biometricRemoveBtn}
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {t.appLock.biometricDeviceHint}
+              </p>
+            </div>
           </div>
         </div>
 
