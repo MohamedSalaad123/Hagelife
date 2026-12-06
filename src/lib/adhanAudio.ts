@@ -1,5 +1,11 @@
 export type AdhanTone = 'hijaz' | 'fajr' | 'takbir' | 'custom';
 
+const VOCAL_ADHAN_SOURCES: Record<Exclude<AdhanTone, 'custom'>, string> = {
+  hijaz: '/assets/audio/adhan-hijaz.mp3',
+  fajr: '/assets/audio/adhan-fajr.mp3',
+  takbir: '/assets/audio/adhan-takbir.mp3',
+};
+
 const CUSTOM_ADHAN_DB = 'hagelife_adhan_audio_db';
 const CUSTOM_ADHAN_STORE = 'audio_files';
 const CUSTOM_ADHAN_KEY = 'custom_adhan';
@@ -13,7 +19,9 @@ let isPlayingFlag = false;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
   if (!sharedAudioCtx) {
     sharedAudioCtx = new Ctx();
@@ -23,7 +31,7 @@ function getAudioContext(): AudioContext | null {
 
 export async function unlockAdhanAudio(): Promise<boolean> {
   const ctx = getAudioContext();
-  if (!ctx) return false;
+  if (!ctx) return true;
   try {
     if (ctx.state === 'suspended') {
       await ctx.resume();
@@ -116,6 +124,8 @@ export function stopAdhanSound(): void {
   }
   if (activeHtmlAudio) {
     try {
+      activeHtmlAudio.onended = null;
+      activeHtmlAudio.onerror = null;
       activeHtmlAudio.pause();
       activeHtmlAudio.currentTime = 0;
     } catch {
@@ -138,54 +148,34 @@ export function stopAdhanSound(): void {
   activeNodes = [];
 }
 
-interface ToneNote {
-  freq: number;
-  start: number;
-  duration: number;
-  gain?: number;
+async function playHtmlAudioSource(
+  src: string,
+  volume: number,
+  onEnded?: () => void
+): Promise<boolean> {
+  try {
+    const audio = new Audio(src);
+    audio.preload = 'auto';
+    audio.volume = volume;
+    activeHtmlAudio = audio;
+    isPlayingFlag = true;
+
+    audio.onended = () => {
+      stopAdhanSound();
+      onEnded?.();
+    };
+    audio.onerror = () => {
+      stopAdhanSound();
+      onEnded?.();
+    };
+
+    await audio.play();
+    return true;
+  } catch {
+    stopAdhanSound();
+    return false;
+  }
 }
-
-// Melodic Maqam Hijaz Takbir phrases (D4, Eb4, F#4, G4, A4, Bb4, C5, D5)
-const HIJAZ_PHRASES: ToneNote[] = [
-  // First Allahu Akbar
-  { freq: 293.66, start: 0.0, duration: 0.85, gain: 0.7 }, // D4
-  { freq: 369.99, start: 0.65, duration: 0.9, gain: 0.8 }, // F#4
-  { freq: 392.0, start: 1.35, duration: 1.1, gain: 0.9 }, // G4
-  { freq: 440.0, start: 2.25, duration: 1.5, gain: 1.0 }, // A4
-  { freq: 392.0, start: 3.45, duration: 1.15, gain: 0.85 }, // G4
-  { freq: 369.99, start: 4.35, duration: 1.25, gain: 0.75 }, // F#4
-  { freq: 311.13, start: 5.35, duration: 0.95, gain: 0.7 }, // Eb4
-  { freq: 293.66, start: 6.1, duration: 1.6, gain: 0.8 }, // D4
-
-  // Second Allahu Akbar (elevated phrase)
-  { freq: 392.0, start: 8.1, duration: 0.85, gain: 0.75 }, // G4
-  { freq: 440.0, start: 8.8, duration: 0.95, gain: 0.9 }, // A4
-  { freq: 466.16, start: 9.6, duration: 1.1, gain: 0.95 }, // Bb4
-  { freq: 587.33, start: 10.55, duration: 1.45, gain: 1.0 }, // D5
-  { freq: 466.16, start: 11.75, duration: 1.0, gain: 0.85 }, // Bb4
-  { freq: 440.0, start: 12.55, duration: 1.15, gain: 0.85 }, // A4
-  { freq: 369.99, start: 13.5, duration: 1.05, gain: 0.75 }, // F#4
-  { freq: 311.13, start: 14.35, duration: 1.0, gain: 0.7 }, // Eb4
-  { freq: 293.66, start: 15.15, duration: 2.0, gain: 0.8 }, // D4
-];
-
-const FAJR_PHRASES: ToneNote[] = [
-  { freq: 293.66, start: 0.0, duration: 1.2, gain: 0.65 },
-  { freq: 329.63, start: 1.0, duration: 1.2, gain: 0.7 },
-  { freq: 349.23, start: 2.0, duration: 1.4, gain: 0.8 },
-  { freq: 440.0, start: 3.2, duration: 1.8, gain: 0.85 },
-  { freq: 392.0, start: 4.8, duration: 1.4, gain: 0.75 },
-  { freq: 349.23, start: 6.0, duration: 1.3, gain: 0.7 },
-  { freq: 329.63, start: 7.1, duration: 1.3, gain: 0.65 },
-  { freq: 293.66, start: 8.2, duration: 2.2, gain: 0.75 },
-];
-
-const TAKBIR_PHRASES: ToneNote[] = [
-  { freq: 392.0, start: 0.0, duration: 0.9, gain: 0.85 },
-  { freq: 493.88, start: 0.7, duration: 1.0, gain: 0.9 },
-  { freq: 587.33, start: 1.5, duration: 1.5, gain: 1.0 },
-  { freq: 440.0, start: 2.8, duration: 1.8, gain: 0.8 },
-];
 
 export async function playAdhanSound(options?: {
   tone?: AdhanTone;
@@ -196,95 +186,21 @@ export async function playAdhanSound(options?: {
   const tone = options?.tone || 'hijaz';
   const volume = Math.max(0.05, Math.min(1, options?.volume ?? 0.85));
 
+  await unlockAdhanAudio();
+
   if (tone === 'custom') {
     const blob = await getCustomAdhanBlob();
     if (blob) {
-      try {
-        const url = URL.createObjectURL(blob);
-        activeObjectUrl = url;
-        const audio = new Audio(url);
-        audio.volume = volume;
-        activeHtmlAudio = audio;
-        isPlayingFlag = true;
-        audio.onended = () => {
-          stopAdhanSound();
-          options?.onEnded?.();
-        };
-        await audio.play();
+      const url = URL.createObjectURL(blob);
+      activeObjectUrl = url;
+      const played = await playHtmlAudioSource(url, volume, options?.onEnded);
+      if (played) {
         return true;
-      } catch {
-        stopAdhanSound();
       }
     }
   }
 
-  const ctx = getAudioContext();
-  if (!ctx) return false;
-  try {
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
-    if (ctx.state !== 'running') {
-      return false;
-    }
-  } catch {
-    return false;
-  }
-
-  const notes = tone === 'fajr' ? FAJR_PHRASES : tone === 'takbir' ? TAKBIR_PHRASES : HIJAZ_PHRASES;
-  const master = ctx.createGain();
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = 1800;
-  master.gain.value = volume * 0.28;
-  filter.connect(master);
-  master.connect(ctx.destination);
-  activeNodes.push(filter, master);
-
-  const now = ctx.currentTime + 0.04;
-  let maxEnd = 0;
-
-  for (const n of notes) {
-    const startAt = now + n.start;
-    const stopAt = startAt + n.duration;
-    if (n.start + n.duration > maxEnd) maxEnd = n.start + n.duration;
-
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const env = ctx.createGain();
-
-    osc1.type = 'sine';
-    osc2.type = 'triangle';
-    osc1.frequency.setValueAtTime(n.freq, startAt);
-    osc2.frequency.setValueAtTime(n.freq * 1.5, startAt);
-
-    const osc2Gain = ctx.createGain();
-    osc2Gain.gain.value = 0.22;
-
-    const peak = n.gain ?? 0.8;
-    env.gain.setValueAtTime(0.0001, startAt);
-    env.gain.exponentialRampToValueAtTime(peak, startAt + 0.16);
-    env.gain.exponentialRampToValueAtTime(peak * 0.65, startAt + n.duration * 0.55);
-    env.gain.exponentialRampToValueAtTime(0.0001, stopAt);
-
-    osc1.connect(env);
-    osc2.connect(osc2Gain);
-    osc2Gain.connect(env);
-    env.connect(filter);
-
-    osc1.start(startAt);
-    osc2.start(startAt);
-    osc1.stop(stopAt + 0.05);
-    osc2.stop(stopAt + 0.05);
-
-    activeNodes.push(osc1, osc2, osc2Gain, env);
-  }
-
-  isPlayingFlag = true;
-  activeEndTimer = window.setTimeout(() => {
-    stopAdhanSound();
-    options?.onEnded?.();
-  }, Math.ceil((maxEnd + 0.3) * 1000));
-
-  return true;
+  const presetKey: Exclude<AdhanTone, 'custom'> = tone === 'custom' ? 'hijaz' : tone;
+  const vocalSrc = VOCAL_ADHAN_SOURCES[presetKey] || VOCAL_ADHAN_SOURCES.hijaz;
+  return playHtmlAudioSource(vocalSrc, volume, options?.onEnded);
 }

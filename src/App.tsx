@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLockScreen } from './components/AppLockScreen.tsx';
+import { BackExitGuard } from './components/BackExitGuard.tsx';
 import { Layout } from './components/Layout.tsx';
 import { AppProvider, useApp } from './context/AppContext.tsx';
 import { NotificationProvider } from './context/NotificationContext.tsx';
@@ -51,6 +52,7 @@ export default function App() {
     <AppProvider>
       <NotificationProvider>
         <BrowserRouter>
+          <BackExitGuard />
           <AppRoutes />
         </BrowserRouter>
       </NotificationProvider>

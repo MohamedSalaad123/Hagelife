@@ -36,7 +36,8 @@ function normalizeUsername(raw: unknown): string {
 }
 
 function canonicalPhoneKey(phone: string): string {
-  return phone.replace(/[\s\-()]/g, '');
+  const cleaned = phone.replace(/[\s\-()]/g, '');
+  return cleaned.startsWith('+') ? cleaned : `+${cleaned.replace(/^\+/, '')}`;
 }
 
 function maskPhone(phone: string): string {
@@ -58,28 +59,66 @@ function constantTimeHexEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-async function dispatchSmsViaTwilio(toPhone: string, code: string, language: 'en' | 'so'): Promise<boolean> {
-  const accountSid = process.env.TWILIO_ACCOUNT_SID?.trim();
-  const authToken = process.env.TWILIO_AUTH_TOKEN?.trim();
-  const fromNumber = process.env.TWILIO_FROM_NUMBER?.trim();
-  if (!accountSid || !authToken || !fromNumber) {
-    return false;
+function isBlockedPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h.endsWith('.local') || h === '0.0.0.0' || h === '::1') {
+    return true;
   }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) {
+    return true;
+  }
+  const m172 = h.match(/^172\.(\d+)\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
+    return true;
+  }
+  if (/^(fc|fd|fe80)/i.test(h)) {
+    return true;
+  }
+  return false;
+}
 
-  const bodyText =
-    language === 'so'
-      ? `HageLife: Lambarkaaga xaqiijinta waa ${code}. Wuxuu dhacayaa 10 daqiiqo gudahood.`
-      : `HageLife: Your verification code is ${code}. It expires in 10 minutes.`;
+function isTwilioVerifyConfigured(): boolean {
+  return Boolean(
+    process.env.TWILIO_ACCOUNT_SID?.trim() &&
+      process.env.TWILIO_AUTH_TOKEN?.trim() &&
+      process.env.TWILIO_VERIFY_SERVICE_SID?.trim()
+  );
+}
 
-  const params = new URLSearchParams({
-    To: canonicalPhoneKey(toPhone),
-    From: fromNumber,
-    Body: bodyText,
-  });
+function getConfiguredSmsProvider(): 'twilio_verify' | 'twilio_sms' | 'africastalking' | 'vonage' | 'gateway' | null {
+  if (isTwilioVerifyConfigured()) return 'twilio_verify';
+  if (
+    process.env.TWILIO_ACCOUNT_SID?.trim() &&
+    process.env.TWILIO_AUTH_TOKEN?.trim() &&
+    (process.env.TWILIO_FROM_NUMBER?.trim() || process.env.TWILIO_MESSAGING_SERVICE_SID?.trim())
+  ) {
+    return 'twilio_sms';
+  }
+  if (process.env.AFRICASTALKING_API_KEY?.trim() && process.env.AFRICASTALKING_USERNAME?.trim()) {
+    return 'africastalking';
+  }
+  if (process.env.VONAGE_API_KEY?.trim() && process.env.VONAGE_API_SECRET?.trim()) {
+    return 'vonage';
+  }
+  if (process.env.SMS_GATEWAY_URL?.trim()) {
+    return 'gateway';
+  }
+  return null;
+}
+
+async function sendViaTwilioVerify(toPhone: string): Promise<void> {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID!.trim();
+  const authToken = process.env.TWILIO_AUTH_TOKEN!.trim();
+  const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID!.trim();
 
   const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+  const params = new URLSearchParams({
+    To: canonicalPhoneKey(toPhone),
+    Channel: 'sms',
+  });
+
   const resp = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
+    `https://verify.twilio.com/v2/Services/${encodeURIComponent(verifySid)}/Verifications`,
     {
       method: 'POST',
       headers: {
@@ -89,12 +128,187 @@ async function dispatchSmsViaTwilio(toPhone: string, code: string, language: 'en
       body: params.toString(),
     }
   );
-
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`SMS delivery failed (${resp.status})${errText ? ': ' + errText.slice(0, 120) : ''}`);
+    throw new Error(`SMS delivery failed (${resp.status})${errText ? ': ' + errText.slice(0, 140) : ''}`);
   }
-  return true;
+}
+
+async function checkViaTwilioVerify(toPhone: string, code: string): Promise<boolean> {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID!.trim();
+  const authToken = process.env.TWILIO_AUTH_TOKEN!.trim();
+  const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID!.trim();
+
+  const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+  const params = new URLSearchParams({
+    To: canonicalPhoneKey(toPhone),
+    Code: code,
+  });
+
+  const resp = await fetch(
+    `https://verify.twilio.com/v2/Services/${encodeURIComponent(verifySid)}/VerificationCheck`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: params.toString(),
+    }
+  );
+  if (!resp.ok) {
+    return false;
+  }
+  const data = (await resp.json().catch(() => null)) as { status?: string; valid?: boolean } | null;
+  return data?.status === 'approved' || data?.valid === true;
+}
+
+async function dispatchSmsCode(
+  toPhone: string,
+  code: string,
+  language: 'en' | 'so'
+): Promise<'twilio_verify' | 'twilio_sms' | 'africastalking' | 'vonage' | 'gateway'> {
+  const provider = getConfiguredSmsProvider();
+  if (!provider) {
+    throw new Error(
+      language === 'so'
+        ? 'Adeegga dirista SMS-ka lama xirin (Twilio / Africa’s Talking). Fadlan ku dar furayaasha SMS ee server-ka si loola diro lambarkaaga.'
+        : 'SMS delivery service is not configured yet. Please set Twilio, Africa’s Talking, or Vonage credentials in Secrets.'
+    );
+  }
+
+  const OTP_EXPIRY_SECONDS = 90;
+  const normalizedTo = canonicalPhoneKey(toPhone);
+  const bodyText =
+    language === 'so'
+      ? `HageLife: Code-kaaga xaqiijinta waa ${code}. Wuxuu dhacayaa 1.5 daqiiqo (90 ilbiriqsi) gudahood.`
+      : `HageLife: Your verification code is ${code}. It expires in 1.5 minutes (90 seconds).`;
+  void OTP_EXPIRY_SECONDS;
+
+  if (provider === 'twilio_verify') {
+    await sendViaTwilioVerify(normalizedTo);
+    return provider;
+  }
+
+  if (provider === 'twilio_sms') {
+    const accountSid = process.env.TWILIO_ACCOUNT_SID!.trim();
+    const authToken = process.env.TWILIO_AUTH_TOKEN!.trim();
+    const fromNumber = process.env.TWILIO_FROM_NUMBER?.trim();
+    const messagingServiceSid = process.env.TWILIO_MESSAGING_SERVICE_SID?.trim();
+
+    const params = new URLSearchParams({
+      To: normalizedTo,
+      Body: bodyText,
+    });
+    if (messagingServiceSid) {
+      params.set('MessagingServiceSid', messagingServiceSid);
+    } else if (fromNumber) {
+      params.set('From', fromNumber);
+    }
+
+    const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+    const resp = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+      }
+    );
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`SMS delivery failed (${resp.status})${errText ? ': ' + errText.slice(0, 140) : ''}`);
+    }
+    return provider;
+  }
+
+  if (provider === 'africastalking') {
+    const apiKey = process.env.AFRICASTALKING_API_KEY!.trim();
+    const username = process.env.AFRICASTALKING_USERNAME!.trim();
+    const senderId = process.env.AFRICASTALKING_SENDER_ID?.trim();
+    const endpoint =
+      username === 'sandbox'
+        ? 'https://api.sandbox.africastalking.com/version1/messaging'
+        : 'https://api.africastalking.com/version1/messaging';
+
+    const params = new URLSearchParams({
+      username,
+      to: normalizedTo,
+      message: bodyText,
+    });
+    if (senderId) {
+      params.set('from', senderId);
+    }
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        apiKey,
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: params.toString(),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`SMS delivery failed (${resp.status})${errText ? ': ' + errText.slice(0, 140) : ''}`);
+    }
+    return provider;
+  }
+
+  if (provider === 'vonage') {
+    const apiKey = process.env.VONAGE_API_KEY!.trim();
+    const apiSecret = process.env.VONAGE_API_SECRET!.trim();
+    const fromName = process.env.VONAGE_FROM_NAME?.trim() || 'HageLife';
+    const resp = await fetch('https://rest.nexmo.com/sms/json', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        api_key: apiKey,
+        api_secret: apiSecret,
+        from: fromName,
+        to: normalizedTo.replace(/^\+/, ''),
+        text: bodyText,
+      }),
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      messages?: Array<{ status?: string; 'error-text'?: string }>;
+    } | null;
+    const first = data?.messages?.[0];
+    if (!resp.ok || (first && first.status !== '0')) {
+      throw new Error(first?.['error-text'] || `SMS delivery failed (${resp.status})`);
+    }
+    return provider;
+  }
+
+  // Custom HTTPS SMS gateway
+  const rawGateway = process.env.SMS_GATEWAY_URL!.trim();
+  const parsed = new URL(rawGateway);
+  if (parsed.protocol !== 'https:' || isBlockedPrivateHost(parsed.hostname)) {
+    throw new Error('SMS gateway URL must be a valid public HTTPS endpoint');
+  }
+  const gatewayToken = process.env.SMS_GATEWAY_TOKEN?.trim();
+  const resp = await fetch(parsed.toString(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(gatewayToken ? { Authorization: `Bearer ${gatewayToken}` } : {}),
+    },
+    body: JSON.stringify({
+      to: normalizedTo,
+      message: bodyText,
+      code,
+      language,
+    }),
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`SMS delivery failed (${resp.status})${errText ? ': ' + errText.slice(0, 140) : ''}`);
+  }
+  return 'gateway';
 }
 
 function serializeUser(user: UserDoc) {
@@ -192,15 +406,55 @@ router.get('/status', async (_req: Request, res: Response) => {
 
 router.post('/send-otp', async (req: Request, res: Response) => {
   try {
-    const body = sanitizePlainObject<{ phone?: string; language?: string }>(req.body);
+    const body = sanitizePlainObject<{
+      phone?: string;
+      email?: string;
+      username?: string;
+      language?: string;
+    }>(req.body);
     const phone = normalizePhone(body.phone);
     if (!phone) {
       res.status(400).json({ error: 'Phone number is required to send an SMS code' });
       return;
     }
 
-    const phoneKey = canonicalPhoneKey(phone);
     const language: 'en' | 'so' = body.language === 'so' ? 'so' : 'en';
+
+    if (typeof body.email === 'string' && body.email.trim()) {
+      const email = asString(body.email, 120).toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Please enter a valid email address' });
+        return;
+      }
+      const existingEmail = await db.findOne('Users', { email });
+      if (existingEmail) {
+        res.status(409).json({
+          error:
+            language === 'so'
+              ? 'Akoon leh email-kan horay ayuu u jiraa. Fadlan soo gal.'
+              : 'An account with this email already exists. Please sign in.',
+        });
+        return;
+      }
+    }
+
+    if (typeof body.username === 'string' && body.username.trim()) {
+      const username = normalizeUsername(body.username);
+      if (username) {
+        const existingUsername = await db.findOne('Users', { username });
+        if (existingUsername) {
+          res.status(409).json({
+            error:
+              language === 'so'
+                ? 'Username-kan horay ayaa loo qaatay. Fadlan mid kale dooro.'
+                : 'This username is already taken. Please choose another.',
+          });
+          return;
+        }
+      }
+    }
+
+    const phoneKey = canonicalPhoneKey(phone);
 
     // Rate-limit resend cooldown (25s)
     const existingOtps = await db.find('PhoneOtps', { phoneKey });
@@ -219,36 +473,37 @@ router.post('/send-otp', async (req: Request, res: Response) => {
       }
     }
 
+    if (!getConfiguredSmsProvider()) {
+      res.status(503).json({
+        error:
+          language === 'so'
+            ? 'Adeegga dirista SMS-ka lama xirin (Twilio / Africa’s Talking). Fadlan ku dar furayaasha SMS ee Secrets si code-ka toos loogu diro lambarkaaga.'
+            : 'Real SMS delivery is not configured yet. Please add Twilio, Africa’s Talking, or Vonage credentials in Secrets.',
+      });
+      return;
+    }
+
+    const otpExpirySeconds = 90;
     const code = String(crypto.randomInt(100000, 1000000));
+    const provider = await dispatchSmsCode(phone, code, language);
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+    const expiresAt = new Date(now.getTime() + otpExpirySeconds * 1000).toISOString();
 
     await db.insert('PhoneOtps', {
       phoneKey,
-      codeHash: hashOtpCode(phoneKey, code),
+      codeHash: provider === 'twilio_verify' ? hashOtpCode(phoneKey, 'twilio_verify') : hashOtpCode(phoneKey, code),
       attempts: 0,
       used: false,
       expiresAt,
       createdAt: now.toISOString(),
     });
 
-    const sentViaTwilio = await dispatchSmsViaTwilio(phone, code, language);
-    if (sentViaTwilio) {
-      res.json({
-        ok: true,
-        delivery: 'sms',
-        maskedPhone: maskPhone(phone),
-        expiresInSeconds: 600,
-      });
-      return;
-    }
-
     res.json({
       ok: true,
-      delivery: 'preview',
-      previewCode: code,
+      delivery: 'sms',
+      provider,
       maskedPhone: maskPhone(phone),
-      expiresInSeconds: 600,
+      expiresInSeconds: otpExpirySeconds,
     });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
@@ -338,18 +593,34 @@ router.post('/register', async (req: Request, res: Response) => {
       return;
     }
 
-    const expectedHash = hashOtpCode(phoneKey, otpCode);
-    if (!constantTimeHexEqual(latestOtp.codeHash, expectedHash)) {
-      await db.updateById('PhoneOtps', latestOtp._id, null, {
-        attempts: latestOtp.attempts + 1,
-      });
-      res.status(400).json({
-        error:
-          language === 'so'
-            ? 'Code-ka SMS-ka waa khalad. Fadlan hubi oo mar kale geli.'
-            : 'Invalid SMS verification code. Please check and try again.',
-      });
-      return;
+    if (isTwilioVerifyConfigured()) {
+      const verified = await checkViaTwilioVerify(phone, otpCode);
+      if (!verified) {
+        await db.updateById('PhoneOtps', latestOtp._id, null, {
+          attempts: latestOtp.attempts + 1,
+        });
+        res.status(400).json({
+          error:
+            language === 'so'
+              ? 'Code-ka SMS-ka waa khalad. Fadlan hubi oo mar kale geli.'
+              : 'Invalid SMS verification code. Please check and try again.',
+        });
+        return;
+      }
+    } else {
+      const expectedHash = hashOtpCode(phoneKey, otpCode);
+      if (!constantTimeHexEqual(latestOtp.codeHash, expectedHash)) {
+        await db.updateById('PhoneOtps', latestOtp._id, null, {
+          attempts: latestOtp.attempts + 1,
+        });
+        res.status(400).json({
+          error:
+            language === 'so'
+              ? 'Code-ka SMS-ka waa khalad. Fadlan hubi oo mar kale geli.'
+              : 'Invalid SMS verification code. Please check and try again.',
+        });
+        return;
+      }
     }
 
     const existingUser = await db.findOne('Users', { email });
