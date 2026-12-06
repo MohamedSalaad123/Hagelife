@@ -31,6 +31,7 @@ const USER_COLLECTIONS: CollectionName[] = [
   'Meals',
   'WaterRecords',
   'Notes',
+  'Reminders',
 ];
 
 router.get('/', async (req: AuthRequest, res: Response) => {

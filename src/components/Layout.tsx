@@ -1,5 +1,5 @@
-import React from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Wallet,
@@ -13,12 +13,24 @@ import {
   Globe,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
+import { useNotifications } from '../context/NotificationContext.tsx';
 import { formatCountryDisplay } from '../lib/countries.ts';
+import {
+  NotificationBellButton,
+  NotificationDrawer,
+  NotificationToast,
+} from './NotificationCenter.tsx';
 import { OfflineIndicator } from './OfflineIndicator.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 export const Layout: React.FC = () => {
   const { user, theme, language, t, setThemeLocal, setLanguageLocal, logout } = useApp();
+  const { refreshNotifications } = useNotifications();
+  const location = useLocation();
+
+  useEffect(() => {
+    refreshNotifications();
+  }, [location.pathname, refreshNotifications]);
 
   const navItems = [
     { to: '/', label: t.nav.dashboard, icon: LayoutDashboard, end: true },
@@ -34,24 +46,29 @@ export const Layout: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#F5F7FA] dark:bg-[#101827] text-[#101827] dark:text-[#F1F5F9] transition-colors">
       <OfflineIndicator />
+      <NotificationToast />
+      <NotificationDrawer />
 
       {/* Desktop Sidebar */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-64 lg:flex-col border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#1B2638]">
-        <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-200 dark:border-slate-800/80">
-          <img
-            src="/assets/aistudio/hagelife-logo-v2_b8fb4db9.png"
-            alt="HageLife"
-            referrerPolicy="no-referrer"
-            className="h-9 w-9 object-contain shrink-0"
-          />
-          <div className="min-w-0">
-            <div className="font-display text-lg font-bold tracking-tight text-[#101827] dark:text-white leading-tight truncate">
-              {t.appName}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {t.appSubtitle}
+        <div className="flex items-center justify-between gap-2 px-5 py-5 border-b border-slate-200 dark:border-slate-800/80">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/assets/aistudio/hagelife-logo-v2_b8fb4db9.png"
+              alt="HageLife"
+              referrerPolicy="no-referrer"
+              className="h-9 w-9 object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="font-display text-lg font-bold tracking-tight text-[#101827] dark:text-white leading-tight truncate">
+                {t.appName}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {t.appSubtitle}
+              </div>
             </div>
           </div>
+          <NotificationBellButton />
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Main navigation">
@@ -113,7 +130,7 @@ export const Layout: React.FC = () => {
                   {user?.name}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {user?.phone || formatCountryDisplay(user?.country) || user?.email}
+                  {user?.username ? `@${user.username}` : user?.phone || formatCountryDisplay(user?.country) || user?.email}
                 </div>
               </div>
             </div>
@@ -144,8 +161,9 @@ export const Layout: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <PWAInstallButton compact />
+          <NotificationBellButton compact />
           <button
             type="button"
             onClick={() => setLanguageLocal(language === 'en' ? 'so' : 'en')}

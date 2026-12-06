@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import {
   MongoModels,
   type UserDoc,
+  type PhoneOtpDoc,
   type WalletDoc,
   type IncomeDoc,
   type ExpenseDoc,
@@ -22,11 +23,13 @@ import {
   type MealDoc,
   type WaterRecordDoc,
   type NoteDoc,
+  type ReminderDoc,
   type SettingsDoc,
 } from './models/schemas.ts';
 
 export interface CollectionMap {
   Users: UserDoc;
+  PhoneOtps: PhoneOtpDoc;
   Wallets: WalletDoc;
   Income: IncomeDoc;
   Expenses: ExpenseDoc;
@@ -44,6 +47,7 @@ export interface CollectionMap {
   Meals: MealDoc;
   WaterRecords: WaterRecordDoc;
   Notes: NoteDoc;
+  Reminders: ReminderDoc;
   Settings: SettingsDoc;
 }
 
@@ -51,6 +55,7 @@ export type CollectionName = keyof CollectionMap;
 
 const COLLECTION_NAMES: CollectionName[] = [
   'Users',
+  'PhoneOtps',
   'Wallets',
   'Income',
   'Expenses',
@@ -68,6 +73,7 @@ const COLLECTION_NAMES: CollectionName[] = [
   'Meals',
   'WaterRecords',
   'Notes',
+  'Reminders',
   'Settings',
 ];
 
@@ -78,6 +84,7 @@ type LocalDbShape = {
 function createEmptyDb(): LocalDbShape {
   return {
     Users: [],
+    PhoneOtps: [],
     Wallets: [],
     Income: [],
     Expenses: [],
@@ -95,6 +102,7 @@ function createEmptyDb(): LocalDbShape {
     Meals: [],
     WaterRecords: [],
     Notes: [],
+    Reminders: [],
     Settings: [],
   };
 }

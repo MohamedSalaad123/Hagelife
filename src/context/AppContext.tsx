@@ -6,10 +6,12 @@ import type { CurrencyCode, LanguageCode, ThemeMode, UserProfile, UserSettings }
 
 interface RegisterPayload {
   name: string;
+  username?: string;
   email: string;
   password: string;
   country?: string;
   phone?: string;
+  otpCode?: string;
   timezone?: string;
   preferredCurrency?: CurrencyCode;
   language?: LanguageCode;

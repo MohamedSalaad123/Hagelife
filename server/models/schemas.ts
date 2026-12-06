@@ -6,13 +6,25 @@ const CURRENCY_ENUM = ['USD', 'SOS', 'EUR', 'GBP', 'KES', 'SAR', 'AED'];
 export interface UserDoc {
   _id: string;
   name: string;
+  username?: string;
   email: string;
   passwordHash: string;
   country?: string;
   phone?: string;
+  phoneVerified?: boolean;
   bio?: string;
   timezone?: string;
   avatarColor?: string;
+  createdAt: string;
+}
+
+export interface PhoneOtpDoc {
+  _id: string;
+  phoneKey: string;
+  codeHash: string;
+  attempts: number;
+  used: boolean;
+  expiresAt: string;
   createdAt: string;
 }
 
@@ -222,6 +234,30 @@ export interface NoteDoc {
   createdAt: string;
 }
 
+export interface NotificationPreferences {
+  enabled: boolean;
+  browserPushEnabled: boolean;
+  worship: boolean;
+  finance: boolean;
+  life: boolean;
+  health: boolean;
+  waterIntervalHours: number;
+}
+
+export interface ReminderDoc {
+  _id: string;
+  userId: string;
+  title: string;
+  message: string;
+  category: 'worship' | 'finance' | 'life' | 'health' | 'custom';
+  time: string;
+  repeat: 'daily' | 'once';
+  date?: string;
+  enabled: boolean;
+  lastTriggeredDate?: string;
+  createdAt: string;
+}
+
 export interface SettingsDoc {
   _id: string;
   userId: string;
@@ -237,15 +273,20 @@ export interface SettingsDoc {
   heightCm: number;
   vibrationEnabled: boolean;
   customDhikrs: Array<{ key: string; label: string; arabic?: string }>;
+  notificationPrefs?: NotificationPreferences;
+  readNotificationKeys?: string[];
+  dismissedNotificationKeys?: string[];
   updatedAt: string;
 }
 
 const userSchema = new Schema({
   name: { type: String, required: true },
+  username: { type: String, lowercase: true, trim: true, index: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   country: { type: String, default: '' },
   phone: { type: String, default: '' },
+  phoneVerified: { type: Boolean, default: false },
   bio: { type: String, default: '' },
   timezone: { type: String, default: 'Africa/Mogadishu' },
   avatarColor: { type: String, default: '#16A37A' },
@@ -445,6 +486,19 @@ const noteSchema = new Schema({
   createdAt: { type: String, required: true },
 });
 
+const reminderSchema = new Schema({
+  userId: { type: String, required: true, index: true },
+  title: { type: String, required: true },
+  message: { type: String, default: '' },
+  category: { type: String, enum: ['worship', 'finance', 'life', 'health', 'custom'], default: 'custom' },
+  time: { type: String, required: true },
+  repeat: { type: String, enum: ['daily', 'once'], default: 'daily' },
+  date: { type: String },
+  enabled: { type: Boolean, default: true },
+  lastTriggeredDate: { type: String },
+  createdAt: { type: String, required: true },
+});
+
 const settingsSchema = new Schema({
   userId: { type: String, required: true, unique: true },
   language: { type: String, enum: ['en', 'so'], default: 'en' },
@@ -459,11 +513,43 @@ const settingsSchema = new Schema({
   heightCm: { type: Number, default: 175 },
   vibrationEnabled: { type: Boolean, default: true },
   customDhikrs: { type: [{ key: String, label: String, arabic: String }], default: [] },
+  notificationPrefs: {
+    type: {
+      enabled: { type: Boolean, default: true },
+      browserPushEnabled: { type: Boolean, default: false },
+      worship: { type: Boolean, default: true },
+      finance: { type: Boolean, default: true },
+      life: { type: Boolean, default: true },
+      health: { type: Boolean, default: true },
+      waterIntervalHours: { type: Number, default: 2 },
+    },
+    default: () => ({
+      enabled: true,
+      browserPushEnabled: false,
+      worship: true,
+      finance: true,
+      life: true,
+      health: true,
+      waterIntervalHours: 2,
+    }),
+  },
+  readNotificationKeys: { type: [String], default: [] },
+  dismissedNotificationKeys: { type: [String], default: [] },
   updatedAt: { type: String, required: true },
+});
+
+const phoneOtpSchema = new Schema({
+  phoneKey: { type: String, required: true, index: true },
+  codeHash: { type: String, required: true },
+  attempts: { type: Number, default: 0 },
+  used: { type: Boolean, default: false },
+  expiresAt: { type: String, required: true },
+  createdAt: { type: String, required: true },
 });
 
 export const MongoModels = {
   Users: mongoose.models.Users || mongoose.model('Users', userSchema),
+  PhoneOtps: mongoose.models.PhoneOtps || mongoose.model('PhoneOtps', phoneOtpSchema),
   Wallets: mongoose.models.Wallets || mongoose.model('Wallets', walletSchema),
   Income: mongoose.models.Income || mongoose.model('Income', incomeSchema),
   Expenses: mongoose.models.Expenses || mongoose.model('Expenses', expenseSchema),
@@ -481,5 +567,6 @@ export const MongoModels = {
   Meals: mongoose.models.Meals || mongoose.model('Meals', mealSchema),
   WaterRecords: mongoose.models.WaterRecords || mongoose.model('WaterRecords', waterRecordSchema),
   Notes: mongoose.models.Notes || mongoose.model('Notes', noteSchema),
+  Reminders: mongoose.models.Reminders || mongoose.model('Reminders', reminderSchema),
   Settings: mongoose.models.Settings || mongoose.model('Settings', settingsSchema),
 };

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Database,
   Download,
   LogOut,
@@ -14,6 +15,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { CountryCodeSelect } from '../components/CountryCodeSelect.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { useApp } from '../context/AppContext.tsx';
+import { useNotifications } from '../context/NotificationContext.tsx';
 import { apiRequest, downloadAuthorizedFile } from '../lib/api.ts';
 import {
   combinePhoneWithDialCode,
@@ -28,6 +30,14 @@ const AVATAR_COLORS = ['#16A37A', '#D6A84B', '#2563EB', '#7C3AED', '#DB2777', '#
 
 export const SettingsPage: React.FC = () => {
   const { user, settings, dbMode, t, updateSettings, refreshSession, logout } = useApp();
+  const {
+    preferences: notifPrefs,
+    browserPermission,
+    updatePreferences: updateNotifPrefs,
+    requestBrowserPermission,
+    sendTestNotification,
+    setDrawerOpen,
+  } = useNotifications();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [message, setMessage] = useState<string | null>(null);
@@ -41,6 +51,7 @@ export const SettingsPage: React.FC = () => {
   const initialPhoneSplit = splitPhoneWithDialCode(user?.phone, user?.country);
   const [profileForm, setProfileForm] = useState({
     name: user?.name || '',
+    username: user?.username || '',
     email: user?.email || '',
     country: formatCountryDisplay(user?.country) || '',
     localPhone: initialPhoneSplit.localNumber,
@@ -54,6 +65,7 @@ export const SettingsPage: React.FC = () => {
       const split = splitPhoneWithDialCode(user.phone, user.country);
       setProfileForm({
         name: user.name || '',
+        username: user.username || '',
         email: user.email || '',
         country: formatCountryDisplay(user.country) || '',
         localPhone: split.localNumber,
@@ -103,6 +115,7 @@ export const SettingsPage: React.FC = () => {
         method: 'PUT',
         body: JSON.stringify({
           name: profileForm.name,
+          username: profileForm.username,
           email: profileForm.email,
           country: profileForm.country,
           phone: formattedPhone,
@@ -209,7 +222,13 @@ export const SettingsPage: React.FC = () => {
                   {t.settings.profileSection}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {[formatCountryDisplay(profileForm.country) || profileForm.timezone, combinePhoneWithDialCode(profileDialCode, profileForm.localPhone)].filter(Boolean).join(' · ')}
+                  {[
+                    profileForm.username ? `@${profileForm.username}` : '',
+                    formatCountryDisplay(profileForm.country) || profileForm.timezone,
+                    combinePhoneWithDialCode(profileDialCode, profileForm.localPhone),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               </div>
             </div>
@@ -244,6 +263,29 @@ export const SettingsPage: React.FC = () => {
                   onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
                   className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  {t.auth.username}
+                </label>
+                <div className="flex items-stretch rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] focus-within:ring-2 focus-within:ring-[#16A37A] overflow-hidden">
+                  <span className="flex items-center px-2.5 border-r border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#1B2638]/60 text-xs font-mono font-semibold text-[#16A37A]">
+                    @
+                  </span>
+                  <input
+                    minLength={3}
+                    maxLength={30}
+                    placeholder={t.auth.usernamePlaceholder}
+                    value={profileForm.username}
+                    onChange={(e) =>
+                      setProfileForm({
+                        ...profileForm,
+                        username: e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ''),
+                      })
+                    }
+                    className="w-full min-h-[42px] bg-transparent px-3 text-sm focus:outline-none"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
@@ -442,6 +484,64 @@ export const SettingsPage: React.FC = () => {
               HageLife includes Capacitor configuration (<code className="font-mono">capacitor.config.json</code>), PWA manifest, and Digital Asset Links (<code className="font-mono">.well-known/assetlinks.json</code>) for Google Play Store and Apple App Store packaging. See <code className="font-mono">STORE_PUBLISHING.md</code> for build &amp; store submission commands.
             </p>
             <PWAInstallButton />
+          </div>
+
+          {/* Notifications Card */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4.5 w-4.5 text-[#16A37A]" />
+                <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+                  {t.notifications.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                className="text-xs font-semibold text-[#16A37A] hover:underline"
+              >
+                {t.notifications.remindersTab} →
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {t.notifications.subtitle}
+            </p>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-[#101827] dark:text-slate-200">
+                {t.notifications.enableAll}
+              </span>
+              <button
+                type="button"
+                onClick={() => updateNotifPrefs({ enabled: !notifPrefs.enabled })}
+                className={`relative h-6 w-11 rounded-full transition-colors shrink-0 ${
+                  notifPrefs.enabled ? 'bg-[#16A37A]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                    notifPrefs.enabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {browserPermission !== 'granted' && browserPermission !== 'unsupported' && (
+                <button
+                  type="button"
+                  onClick={requestBrowserPermission}
+                  className="min-h-[38px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] px-3.5 text-xs font-semibold text-white"
+                >
+                  {t.notifications.enableBrowserBtn}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={sendTestNotification}
+                className="min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {t.notifications.testNotification}
+              </button>
+            </div>
           </div>
         </div>
 

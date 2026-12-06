@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout.tsx';
 import { AppProvider, useApp } from './context/AppContext.tsx';
+import { NotificationProvider } from './context/NotificationContext.tsx';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { FinancePage } from './pages/FinancePage.tsx';
@@ -43,9 +44,11 @@ const AppRoutes: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
+      <NotificationProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </NotificationProvider>
     </AppProvider>
   );
 }

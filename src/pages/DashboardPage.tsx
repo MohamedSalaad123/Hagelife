@@ -10,7 +10,6 @@ import {
   MoonStar,
   PiggyBank,
   Plus,
-  Sparkles,
   Target,
   Wallet,
 } from 'lucide-react';
@@ -34,7 +33,6 @@ export const DashboardPage: React.FC = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [loadingDemo, setLoadingDemo] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -78,16 +76,6 @@ export const DashboardPage: React.FC = () => {
     await loadDashboard();
   };
 
-  const handleLoadDemo = async () => {
-    setLoadingDemo(true);
-    try {
-      await apiRequest('/api/settings/demo', { method: 'POST' });
-      await loadDashboard();
-    } finally {
-      setLoadingDemo(false);
-    }
-  };
-
   if (loading) {
     return (
       <div className="space-y-6 animate-pulse">
@@ -115,14 +103,6 @@ export const DashboardPage: React.FC = () => {
   const inc = formatDualCurrencySummary(data.finance.monthlyIncome, pref, rate);
   const exp = formatDualCurrencySummary(data.finance.monthlyExpenses, pref, rate);
   const sav = formatDualCurrencySummary(data.finance.totalSavings, pref, rate);
-
-  const isEmptyWorkspace =
-    data.finance.totalBalance.USD === 0 &&
-    data.finance.totalBalance.SOS === 0 &&
-    data.finance.monthlyIncome.USD === 0 &&
-    data.finance.monthlyExpenses.USD === 0 &&
-    data.tasks.items.length === 0 &&
-    data.goals.length === 0;
 
   const tasbihPct = Math.min(100, Math.round((data.worship.todayTasbihCount / Math.max(1, data.worship.dailyTasbihTarget)) * 100));
   const waterPct = Math.min(100, Math.round((data.health.todayWaterMl / Math.max(1, data.health.dailyWaterGoalMl)) * 100));
@@ -183,29 +163,6 @@ export const DashboardPage: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {/* Optional Demo Mode Prompt when workspace is empty */}
-      {isEmptyWorkspace && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-2xl border border-[#D6A84B]/40 bg-[#D6A84B]/10 p-5">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
-              {t.dashboard.demoPromptTitle}
-            </h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-              {t.dashboard.demoPromptDesc}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleLoadDemo}
-            disabled={loadingDemo}
-            className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-[#D6A84B] hover:bg-[#c3953c] px-4 py-2 text-sm font-semibold text-[#101827] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>{loadingDemo ? t.common.loading : t.dashboard.loadDemo}</span>
-          </button>
-        </div>
-      )}
 
       {/* Primary Financial KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

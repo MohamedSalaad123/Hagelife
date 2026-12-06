@@ -5,9 +5,11 @@ export type ThemeMode = 'dark' | 'light';
 export interface UserProfile {
   _id: string;
   name: string;
+  username?: string;
   email: string;
   country?: string;
   phone?: string;
+  phoneVerified?: boolean;
   bio?: string;
   timezone?: string;
   avatarColor?: string;
@@ -29,6 +31,56 @@ export interface UserSettings {
   heightCm: number;
   vibrationEnabled: boolean;
   customDhikrs: Array<{ key: string; label: string; arabic?: string }>;
+  notificationPrefs?: NotificationPreferences;
+}
+
+export type NotificationCategory = 'worship' | 'finance' | 'life' | 'health' | 'custom';
+
+export interface NotificationPreferences {
+  enabled: boolean;
+  browserPushEnabled: boolean;
+  worship: boolean;
+  finance: boolean;
+  life: boolean;
+  health: boolean;
+  waterIntervalHours: number;
+}
+
+export interface AppNotificationItem {
+  id: string;
+  category: NotificationCategory;
+  priority: 'high' | 'medium' | 'low';
+  titleEn: string;
+  titleSo: string;
+  messageEn: string;
+  messageSo: string;
+  actionPath: string;
+  createdAt: string;
+  isRead: boolean;
+  source: 'smart' | 'reminder';
+  reminderId?: string;
+}
+
+export interface ReminderItem {
+  _id: string;
+  title: string;
+  message: string;
+  category: NotificationCategory;
+  time: string;
+  repeat: 'daily' | 'once';
+  date?: string;
+  enabled: boolean;
+  lastTriggeredDate?: string;
+  createdAt: string;
+}
+
+export interface NotificationsResponse {
+  today: string;
+  timezone: string;
+  unreadCount: number;
+  notifications: AppNotificationItem[];
+  reminders: ReminderItem[];
+  preferences: NotificationPreferences;
 }
 
 export interface WalletItem {

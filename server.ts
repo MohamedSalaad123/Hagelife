@@ -17,6 +17,7 @@ import {
 import { fitnessRouter, healthRouter, nutritionRouter } from './server/routes/health.ts';
 import { goalsRouter, habitsRouter, notesRouter, tasksRouter } from './server/routes/life.ts';
 import settingsRouter from './server/routes/settings.ts';
+import notificationsRouter from './server/routes/notifications.ts';
 import { prayersRouter, tasbihRouter, worshipHabitsRouter } from './server/routes/worship.ts';
 
 async function startServer() {
@@ -50,6 +51,7 @@ async function startServer() {
   app.use('/api/fitness', fitnessRouter);
   app.use('/api/nutrition', nutritionRouter);
   app.use('/api/settings', settingsRouter);
+  app.use('/api/notifications', notificationsRouter);
 
   const distPath = path.resolve(process.cwd(), 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distPath);
