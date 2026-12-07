@@ -20,7 +20,7 @@ import {
   QURAN_SURAHS,
   type QuranAyahItem,
   type QuranSurahMeta,
-} from '../data/quranSurahs.ts';
+} from '../lib/quranSurahs.ts';
 import { apiRequest } from '../lib/api.ts';
 import type { LanguageCode } from '../types/index.ts';
 

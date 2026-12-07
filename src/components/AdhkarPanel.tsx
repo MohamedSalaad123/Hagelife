@@ -5,7 +5,7 @@ import {
   ADHKAR_ENTRIES,
   type AdhkarCategory,
   type AdhkarEntry,
-} from '../data/adhkarData.ts';
+} from '../lib/adhkarData.ts';
 import type { LanguageCode } from '../types/index.ts';
 
 interface AdhkarPanelProps {

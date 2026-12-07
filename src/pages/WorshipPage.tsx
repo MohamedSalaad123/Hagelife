@@ -27,7 +27,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { QuranReaderPanel } from '../components/QuranReaderPanel.tsx';
 import { useApp } from '../context/AppContext.tsx';
 import { useNotifications } from '../context/NotificationContext.tsx';
-import type { AdhkarCategory, AdhkarEntry } from '../data/adhkarData.ts';
+import type { AdhkarCategory, AdhkarEntry } from '../lib/adhkarData.ts';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.ts';
 import {
   clearCustomAdhanBlob,
