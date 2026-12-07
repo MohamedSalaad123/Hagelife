@@ -19,6 +19,10 @@
   .font-mono {
     font-family: var(--font-mono);
   }
+
+  .font-quran {
+    font-family: 'Amiri', 'Scheherazade New', 'Traditional Arabic', serif;
+  }
 }
 
 .tabular-nums {
