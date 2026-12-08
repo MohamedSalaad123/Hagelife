@@ -58,7 +58,8 @@ export async function apiRequest<T>(
     !path.startsWith('/api/notifications/read') &&
     !path.startsWith('/api/notifications/dismiss') &&
     !path.startsWith('/api/auth/unlock') &&
-    !path.startsWith('/api/auth/send-otp')
+    !path.startsWith('/api/auth/send-otp') &&
+    !path.startsWith('/api/auth/forgot-password/')
   ) {
     window.dispatchEvent(new CustomEvent('hagelife:data-changed'));
   }

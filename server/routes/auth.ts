@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { Router, type Request, type Response } from 'express';
+import jwt from 'jsonwebtoken';
 import { db, getDbMode } from '../db.ts';
 import {
   clearAuthCookie,
@@ -64,6 +65,34 @@ function constantTimeHexEqual(a: string, b: string): boolean {
   const bufB = Buffer.from(b, 'hex');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const otpIpBuckets = new Map<string, number[]>();
+
+function checkOtpIpRateLimit(req: Request): boolean {
+  const ip =
+    (typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0]?.trim()
+      : '') ||
+    req.ip ||
+    'unknown';
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const recent = (otpIpBuckets.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 12) {
+    otpIpBuckets.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  otpIpBuckets.set(ip, recent);
+  if (otpIpBuckets.size > 500) {
+    for (const [k, v] of otpIpBuckets.entries()) {
+      const kept = v.filter((ts) => now - ts < windowMs);
+      if (kept.length === 0) otpIpBuckets.delete(k);
+      else otpIpBuckets.set(k, kept);
+    }
+  }
+  return true;
 }
 
 function isBlockedPrivateHost(hostname: string): boolean {
@@ -173,7 +202,8 @@ async function checkViaTwilioVerify(toPhone: string, code: string): Promise<bool
 async function dispatchSmsCode(
   toPhone: string,
   code: string,
-  language: 'en' | 'so'
+  language: 'en' | 'so',
+  purpose: 'register' | 'reset' = 'register'
 ): Promise<'twilio_verify' | 'twilio_sms' | 'africastalking' | 'vonage' | 'gateway'> {
   const provider = getConfiguredSmsProvider();
   if (!provider) {
@@ -187,9 +217,13 @@ async function dispatchSmsCode(
   const OTP_EXPIRY_SECONDS = 90;
   const normalizedTo = canonicalPhoneKey(toPhone);
   const bodyText =
-    language === 'so'
-      ? `HageLife: Code-kaaga xaqiijinta waa ${code}. Wuxuu dhacayaa 1.5 daqiiqo (90 ilbiriqsi) gudahood.`
-      : `HageLife: Your verification code is ${code}. It expires in 1.5 minutes (90 seconds).`;
+    purpose === 'reset'
+      ? language === 'so'
+        ? `HageLife: Code-ka beddelka furaha sirta waa ${code}. Wuxuu dhacayaa 1.5 daqiiqo (90 ilbiriqsi) gudahood.`
+        : `HageLife: Your password reset code is ${code}. It expires in 1.5 minutes (90 seconds).`
+      : language === 'so'
+        ? `HageLife: Code-kaaga xaqiijinta waa ${code}. Wuxuu dhacayaa 1.5 daqiiqo (90 ilbiriqsi) gudahood.`
+        : `HageLife: Your verification code is ${code}. It expires in 1.5 minutes (90 seconds).`;
   void OTP_EXPIRY_SECONDS;
 
   if (provider === 'twilio_verify') {
@@ -721,6 +755,337 @@ router.post('/login', async (req: Request, res: Response) => {
 router.post('/logout', (req: Request, res: Response) => {
   clearAuthCookie(req, res);
   res.json({ ok: true });
+});
+
+async function findUserByIdentifier(identifier: string): Promise<UserDoc | null> {
+  const clean = identifier.toLowerCase().trim();
+  if (!clean) return null;
+  let user =
+    clean.includes('@') && !clean.startsWith('@')
+      ? await db.findOne('Users', { email: clean })
+      : await db.findOne('Users', { username: clean.replace(/^@+/, '') });
+  if (!user && clean.includes('@')) {
+    user = await db.findOne('Users', { email: clean });
+  }
+  return user;
+}
+
+function getPasswordFingerprint(passwordHash: string): string {
+  return crypto.createHmac('sha256', OTP_RUNTIME_SECRET).update(passwordHash).digest('hex').slice(0, 16);
+}
+
+router.post('/forgot-password/send-otp', async (req: Request, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{
+      identifier?: string;
+      language?: string;
+    }>(req.body);
+    const language: 'en' | 'so' = body.language === 'so' ? 'so' : 'en';
+
+    if (!checkOtpIpRateLimit(req)) {
+      res.status(429).json({
+        error:
+          language === 'so'
+            ? 'Codsiyo badan ayaad dirtay. Fadlan sug daqiiqado kadib mar kale isku day.'
+            : 'Too many OTP requests. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const identifier = asString(body.identifier, 120);
+    if (!identifier) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Fadlan geli Email-kaaga ama Username-kaaga.'
+            : 'Please enter your email or username.',
+      });
+      return;
+    }
+
+    const user = await findUserByIdentifier(identifier);
+    if (!user) {
+      res.status(404).json({
+        error:
+          language === 'so'
+            ? 'Ma jiro akoon leh email-kan ama username-kan.'
+            : 'No account found with this email or username.',
+      });
+      return;
+    }
+
+    if (!user.phone || user.phone.replace(/\D/g, '').length < 6) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Akoonkan kuma diiwaangashana lambar telefoon oo SMS loogu diro.'
+            : 'This account does not have a registered phone number for SMS verification.',
+      });
+      return;
+    }
+
+    const phoneKey = canonicalPhoneKey(user.phone);
+    const resetScopeKey = `reset:${user._id}:${phoneKey}`;
+    const existingOtps = await db.find('PhoneOtps', { phoneKey: resetScopeKey });
+    const latest = [...existingOtps].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    if (latest) {
+      const elapsedMs = Date.now() - new Date(latest.createdAt).getTime();
+      if (elapsedMs < 25000 && !latest.used) {
+        const waitSec = Math.max(1, Math.ceil((25000 - elapsedMs) / 1000));
+        res.status(429).json({
+          error:
+            language === 'so'
+              ? `Fadlan sug ${waitSec} ilbiriqsi ka hor intaadan codsan code cusub.`
+              : `Please wait ${waitSec}s before requesting another SMS code.`,
+        });
+        return;
+      }
+    }
+
+    if (!getConfiguredSmsProvider()) {
+      res.status(503).json({
+        error:
+          language === 'so'
+            ? 'Adeegga dirista SMS-ka lama xirin (Twilio / Africa’s Talking). Fadlan ku dar furayaasha SMS ee Secrets si code-ka toos loogu diro lambarkaaga.'
+            : 'Real SMS delivery is not configured yet. Please add Twilio, Africa’s Talking, or Vonage credentials in Secrets.',
+      });
+      return;
+    }
+
+    const otpExpirySeconds = 90;
+    const code = String(crypto.randomInt(100000, 1000000));
+    const provider = await dispatchSmsCode(user.phone, code, language, 'reset');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + otpExpirySeconds * 1000).toISOString();
+
+    await db.insert('PhoneOtps', {
+      phoneKey: resetScopeKey,
+      codeHash:
+        provider === 'twilio_verify'
+          ? hashOtpCode(resetScopeKey, 'twilio_verify')
+          : hashOtpCode(resetScopeKey, code),
+      attempts: 0,
+      used: false,
+      expiresAt,
+      createdAt: now.toISOString(),
+    });
+
+    res.json({
+      ok: true,
+      delivery: 'sms',
+      provider,
+      maskedPhone: maskPhone(user.phone),
+      expiresInSeconds: otpExpirySeconds,
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/forgot-password/verify-otp', async (req: Request, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{
+      identifier?: string;
+      otpCode?: string;
+      language?: string;
+    }>(req.body);
+    const language: 'en' | 'so' = body.language === 'so' ? 'so' : 'en';
+    const identifier = asString(body.identifier, 120);
+    const otpCode = asString(body.otpCode, 12).replace(/\D/g, '');
+
+    if (!identifier) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Fadlan geli Email-kaaga ama Username-kaaga.'
+            : 'Please enter your email or username.',
+      });
+      return;
+    }
+    if (!/^\d{6}$/.test(otpCode)) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Fadlan geli 6-da lambar ee SMS-ka xaqiijinta.'
+            : 'Please enter the 6-digit SMS verification code.',
+      });
+      return;
+    }
+
+    const user = await findUserByIdentifier(identifier);
+    if (!user || !user.phone) {
+      res.status(404).json({
+        error:
+          language === 'so'
+            ? 'Ma jiro akoon leh email-kan ama username-kan.'
+            : 'No account found with this email or username.',
+      });
+      return;
+    }
+
+    const phoneKey = canonicalPhoneKey(user.phone);
+    const resetScopeKey = `reset:${user._id}:${phoneKey}`;
+    const otpRecords = await db.find('PhoneOtps', { phoneKey: resetScopeKey });
+    const unusedOtps = [...otpRecords]
+      .filter((r) => !r.used)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const latestOtp = unusedOtps[0];
+
+    if (!latestOtp) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Fadlan marka hore dir code-ka SMS-ka.'
+            : 'Please request an SMS verification code first.',
+      });
+      return;
+    }
+    if (new Date(latestOtp.expiresAt).getTime() < Date.now()) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Code-ka SMS-ka wuu dhacay. Fadlan mid cusub codso.'
+            : 'This SMS code has expired. Please request a new code.',
+      });
+      return;
+    }
+    if (latestOtp.attempts >= 5) {
+      res.status(429).json({
+        error:
+          language === 'so'
+            ? 'Isku dayo badan ayaa khaldamay. Fadlan codso code cusub.'
+            : 'Too many invalid attempts. Please request a new SMS code.',
+      });
+      return;
+    }
+
+    if (isTwilioVerifyConfigured()) {
+      const verified = await checkViaTwilioVerify(user.phone, otpCode);
+      if (!verified) {
+        await db.updateById('PhoneOtps', latestOtp._id, null, {
+          attempts: latestOtp.attempts + 1,
+        });
+        res.status(400).json({
+          error:
+            language === 'so'
+              ? 'Code-ka SMS-ka waa khalad. Fadlan hubi oo mar kale geli.'
+              : 'Invalid SMS verification code. Please check and try again.',
+        });
+        return;
+      }
+    } else {
+      const expectedHash = hashOtpCode(resetScopeKey, otpCode);
+      if (!constantTimeHexEqual(latestOtp.codeHash, expectedHash)) {
+        await db.updateById('PhoneOtps', latestOtp._id, null, {
+          attempts: latestOtp.attempts + 1,
+        });
+        res.status(400).json({
+          error:
+            language === 'so'
+              ? 'Code-ka SMS-ka waa khalad. Fadlan hubi oo mar kale geli.'
+              : 'Invalid SMS verification code. Please check and try again.',
+        });
+        return;
+      }
+    }
+
+    for (const otpDoc of unusedOtps) {
+      await db.updateById('PhoneOtps', otpDoc._id, null, { used: true });
+    }
+
+    const resetToken = jwt.sign(
+      {
+        sub: user._id,
+        purpose: 'password_reset',
+        phFp: getPasswordFingerprint(user.passwordHash),
+      },
+      OTP_RUNTIME_SECRET,
+      { expiresIn: '5m' }
+    );
+
+    res.json({
+      ok: true,
+      resetToken,
+      maskedPhone: maskPhone(user.phone),
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/forgot-password/reset', async (req: Request, res: Response) => {
+  try {
+    const body = sanitizePlainObject<{
+      resetToken?: string;
+      newPassword?: string;
+      language?: string;
+    }>(req.body);
+    const language: 'en' | 'so' = body.language === 'so' ? 'so' : 'en';
+    const resetToken = asRequiredString(body.resetToken, 'Verification token', 1000);
+    const newPassword = asString(body.newPassword, 128);
+
+    if (newPassword.length < 8) {
+      res.status(400).json({
+        error:
+          language === 'so'
+            ? 'Furaha cusub waa inuu ahaadaa ugu yaraan 8 xaraf.'
+            : 'New password must be at least 8 characters.',
+      });
+      return;
+    }
+
+    let decoded: { sub?: string; purpose?: string; phFp?: string };
+    try {
+      decoded = jwt.verify(resetToken, OTP_RUNTIME_SECRET) as {
+        sub?: string;
+        purpose?: string;
+        phFp?: string;
+      };
+    } catch {
+      res.status(401).json({
+        error:
+          language === 'so'
+            ? 'Waqtiga xaqiijinta wuu dhacay. Fadlan mar kale code-ka codso.'
+            : 'Your verification session expired. Please request a new SMS code.',
+      });
+      return;
+    }
+
+    if (decoded.purpose !== 'password_reset' || !decoded.sub || !decoded.phFp) {
+      res.status(401).json({ error: 'Invalid password reset token' });
+      return;
+    }
+
+    const user = await db.findById('Users', decoded.sub);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const currentFp = getPasswordFingerprint(user.passwordHash);
+    if (!constantTimeHexEqual(currentFp, decoded.phFp)) {
+      res.status(401).json({
+        error:
+          language === 'so'
+            ? 'Code-kan horay ayaa loo isticmaalay. Fadlan mar kale isku day.'
+            : 'This reset session was already used. Please request a new code.',
+      });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await db.updateById('Users', user._id, null, {
+      passwordHash,
+      phoneVerified: true,
+    });
+
+    res.json({
+      ok: true,
+      identifier: user.username || user.email,
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
 });
 
 router.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {

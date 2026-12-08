@@ -30,13 +30,20 @@ import type { CurrencyCode } from '../types/index.ts';
 
 export const AuthPage: React.FC = () => {
   const { hasUser, theme, language, t, setThemeLocal, setLanguageLocal, login, register } = useApp();
-  const [mode, setMode] = useState<'login' | 'register'>(hasUser ? 'login' : 'register');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(hasUser ? 'login' : 'register');
   const [registerStep, setRegisterStep] = useState<'details' | 'verify'>('details');
+  const [forgotStep, setForgotStep] = useState<'identify' | 'verify' | 'reset'>('identify');
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [resetToken, setResetToken] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const initialTz = getBrowserTimezone();
   const [country, setCountry] = useState(() => guessDefaultCountryFromTimezone(initialTz));
   const [localPhone, setLocalPhone] = useState('');
@@ -68,7 +75,10 @@ export const AuthPage: React.FC = () => {
   }, [otpSecondsLeft]);
 
   const isRegister = mode === 'register';
+  const isForgot = mode === 'forgot';
   const isVerifyStep = isRegister && registerStep === 'verify';
+  const isForgotVerifyStep = isForgot && forgotStep === 'verify';
+  const isForgotResetStep = isForgot && forgotStep === 'reset';
   const activeDialCode = getDialCodeFromCountry(country);
   const fullPhonePreview = combinePhoneWithDialCode(activeDialCode, localPhone);
 
@@ -114,14 +124,160 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const requestForgotSmsOtp = async (overrideIdentifier?: string): Promise<boolean> => {
+    const targetIdentifier = (overrideIdentifier ?? forgotIdentifier).trim();
+    if (!targetIdentifier) {
+      setError(t.auth.identifierRequiredForForgot);
+      return false;
+    }
+    setError(null);
+    setSendingOtp(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        delivery: 'sms';
+        maskedPhone: string;
+        expiresInSeconds?: number;
+      }>('/api/auth/forgot-password/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          identifier: targetIdentifier,
+          language,
+        }),
+      });
+      setOtpSentTo(res.maskedPhone);
+      setOtpSentPhone(targetIdentifier.toLowerCase());
+      setOtpSecondsLeft(res.expiresInSeconds ?? 90);
+      setResendCooldown(25);
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const openForgotFlow = async () => {
+    const prefilled = email.trim();
+    setMode('forgot');
+    setForgotIdentifier(prefilled);
+    setResetToken(null);
+    setNewPassword('');
+    setConfirmNewPassword('');
+    resetOtpState();
+    setError(null);
+    setSuccessMessage(null);
+
+    if (prefilled) {
+      setForgotStep('identify');
+      const ok = await requestForgotSmsOtp(prefilled);
+      if (ok) {
+        setForgotStep('verify');
+      }
+    } else {
+      setForgotStep('identify');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccessMessage(null);
 
-    if (!isRegister) {
+    if (mode === 'login') {
       setSubmitting(true);
       try {
         await login(email, password);
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'forgot') {
+      if (forgotStep === 'identify') {
+        const cleanId = forgotIdentifier.trim().toLowerCase();
+        if (otpSentTo && otpSentPhone === cleanId && otpSecondsLeft > 5) {
+          setForgotStep('verify');
+          return;
+        }
+        const ok = await requestForgotSmsOtp(forgotIdentifier);
+        if (ok) {
+          setForgotStep('verify');
+        }
+        return;
+      }
+
+      if (forgotStep === 'verify') {
+        if (otpSecondsLeft <= 0) {
+          setError(t.auth.smsExpiredHint);
+          return;
+        }
+        const cleanedOtp = otpCode.replace(/\D/g, '');
+        if (cleanedOtp.length !== 6) {
+          setError(t.auth.smsEnterHint);
+          return;
+        }
+
+        setSubmitting(true);
+        try {
+          const res = await apiRequest<{ ok: boolean; resetToken: string; maskedPhone: string }>(
+            '/api/auth/forgot-password/verify-otp',
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                identifier: forgotIdentifier.trim(),
+                otpCode: cleanedOtp,
+                language,
+              }),
+            }
+          );
+          setResetToken(res.resetToken);
+          setOtpCode('');
+          setOtpSecondsLeft(0);
+          setForgotStep('reset');
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setSubmitting(false);
+        }
+        return;
+      }
+
+      if (!resetToken) {
+        setForgotStep('identify');
+        return;
+      }
+      if (newPassword !== confirmNewPassword) {
+        setError(t.auth.passwordsMismatch);
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        const res = await apiRequest<{ ok: boolean; identifier?: string }>('/api/auth/forgot-password/reset', {
+          method: 'POST',
+          body: JSON.stringify({
+            resetToken,
+            newPassword,
+            language,
+          }),
+        });
+        if (res.identifier) {
+          setEmail(res.identifier);
+        }
+        setPassword('');
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setResetToken(null);
+        resetOtpState();
+        setForgotStep('identify');
+        setForgotIdentifier('');
+        setMode('login');
+        setSuccessMessage(t.auth.resetSuccessMsg);
       } catch (err) {
         setError((err as Error).message);
       } finally {
@@ -176,11 +332,41 @@ export const AuthPage: React.FC = () => {
     }
   };
 
-  const switchMode = (nextMode: 'login' | 'register') => {
+  const switchMode = (nextMode: 'login' | 'register' | 'forgot') => {
     setMode(nextMode);
     setRegisterStep('details');
+    setForgotStep('identify');
+    setResetToken(null);
+    setNewPassword('');
+    setConfirmNewPassword('');
+    resetOtpState();
     setError(null);
+    setSuccessMessage(null);
   };
+
+  const headingTitle = isForgotResetStep
+    ? t.auth.forgotNewPasswordTitle
+    : isForgotVerifyStep
+      ? t.auth.forgotVerifyTitle
+      : isForgot
+        ? t.auth.forgotTitle
+        : isVerifyStep
+          ? t.auth.verifyTitle
+          : isRegister
+            ? t.auth.createTitle
+            : t.auth.loginTitle;
+
+  const headingSubtitle = isForgotResetStep
+    ? t.auth.forgotNewPasswordSubtitle
+    : isForgotVerifyStep
+      ? t.auth.forgotVerifySubtitle
+      : isForgot
+        ? t.auth.forgotSubtitle
+        : isVerifyStep
+          ? t.auth.verifySubtitle
+          : isRegister
+            ? t.auth.createSubtitle
+            : t.auth.loginSubtitle;
 
   return (
     <div className="min-h-screen flex flex-col justify-center bg-[#F5F7FA] dark:bg-[#101827] text-[#101827] dark:text-[#F1F5F9] px-4 py-5 sm:py-8">
@@ -220,37 +406,45 @@ export const AuthPage: React.FC = () => {
         </div>
 
         {/* Sign In / Create Account Mode Tabs */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F5F7FA] dark:bg-[#101827] p-1 mb-5 border border-slate-200 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={() => switchMode('login')}
-            className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
-              mode === 'login'
-                ? 'bg-white dark:bg-[#1B2638] text-[#16A37A] shadow-sm'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            {t.auth.signIn}
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode('register')}
-            className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
-              mode === 'register'
-                ? 'bg-white dark:bg-[#1B2638] text-[#16A37A] shadow-sm'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            {t.auth.createAccount}
-          </button>
-        </div>
+        {!isForgot && (
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#F5F7FA] dark:bg-[#101827] p-1 mb-5 border border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                mode === 'login'
+                  ? 'bg-white dark:bg-[#1B2638] text-[#16A37A] shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {t.auth.signIn}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('register')}
+              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                mode === 'register'
+                  ? 'bg-white dark:bg-[#1B2638] text-[#16A37A] shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {t.auth.createAccount}
+            </button>
+          </div>
+        )}
 
         <h2 className="font-display text-xl sm:text-2xl font-bold text-[#101827] dark:text-white leading-snug">
-          {isVerifyStep ? t.auth.verifyTitle : isRegister ? t.auth.createTitle : t.auth.loginTitle}
+          {headingTitle}
         </h2>
         <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          {isVerifyStep ? t.auth.verifySubtitle : isRegister ? t.auth.createSubtitle : t.auth.loginSubtitle}
+          {headingSubtitle}
         </p>
+
+        {successMessage && (
+          <div className="mt-4 rounded-xl border border-[#16A37A]/30 bg-[#16A37A]/10 px-4 py-3 text-xs sm:text-sm text-[#16A37A] font-medium">
+            {successMessage}
+          </div>
+        )}
 
         {error && (
           <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-600 dark:text-red-400">
@@ -259,7 +453,206 @@ export const AuthPage: React.FC = () => {
         )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          {isVerifyStep ? (
+          {isForgot ? (
+            isForgotResetStep ? (
+              <>
+                <div className="rounded-xl border border-[#16A37A]/30 bg-[#16A37A]/10 px-3.5 py-2.5 text-xs text-[#16A37A]">
+                  <div className="flex items-center gap-2 font-medium">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>
+                      {t.auth.codeVerifiedBadge}
+                      {otpSentTo ? ` (${otpSentTo})` : ''}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    {t.auth.newPasswordLabel}
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      autoFocus
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] pl-10 pr-11 text-sm text-[#101827] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#16A37A]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    {t.auth.confirmPasswordLabel}
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] pl-10 pr-4 text-sm text-[#101827] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#16A37A]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[46px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] disabled:opacity-60 text-white font-semibold text-sm transition-colors"
+                >
+                  {submitting ? t.auth.resettingPasswordBtn : t.auth.resetPasswordBtn}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{t.auth.backToSignInBtn}</span>
+                </button>
+              </>
+            ) : isForgotVerifyStep ? (
+              <>
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-[#F5F7FA]/90 dark:bg-[#101827]/80 p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#101827] dark:text-white">
+                      <MessageSquareCode className="h-4 w-4 text-[#16A37A]" />
+                      <span>{t.auth.smsCode}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={sendingOtp || resendCooldown > 0}
+                      onClick={() => requestForgotSmsOtp()}
+                      className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg bg-[#16A37A]/15 hover:bg-[#16A37A]/25 disabled:opacity-60 px-2.5 text-xs font-semibold text-[#16A37A] transition-colors whitespace-nowrap"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>
+                        {sendingOtp
+                          ? t.auth.sendingSms
+                          : resendCooldown > 0
+                            ? `${t.auth.resendIn} ${resendCooldown}s`
+                            : t.auth.resendCode}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl border border-[#16A37A]/30 bg-[#16A37A]/10 px-3.5 py-2.5 text-xs text-[#16A37A]">
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <ShieldCheck className="h-4 w-4 shrink-0" />
+                      <span>
+                        {t.auth.smsSentTo}{' '}
+                        <span className="font-mono font-semibold">{otpSentTo || ''}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={6}
+                    required
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder={t.auth.smsCodePlaceholder}
+                    className="w-full min-h-[48px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] px-3 text-center font-mono text-lg font-bold tracking-[0.35em] text-[#101827] dark:text-white placeholder:tracking-normal placeholder:font-sans placeholder:text-xs placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#16A37A]"
+                  />
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className={otpSecondsLeft > 0 ? 'text-slate-500 dark:text-slate-400' : 'font-medium text-red-500 dark:text-red-400'}>
+                      {otpSecondsLeft > 0 ? t.auth.smsEnterHint : t.auth.smsExpiredHint}
+                    </span>
+                    {otpSecondsLeft > 0 && (
+                      <span className="font-mono font-semibold tabular-nums text-[#D6A84B] whitespace-nowrap shrink-0">
+                        {t.auth.smsExpiresIn} {Math.floor(otpSecondsLeft / 60)}:{String(otpSecondsLeft % 60).padStart(2, '0')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting || otpSecondsLeft <= 0 || otpCode.replace(/\D/g, '').length !== 6}
+                  className="w-full min-h-[46px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] disabled:opacity-60 text-white font-semibold text-sm transition-colors"
+                >
+                  {submitting ? t.auth.verifyingCodeBtn : t.auth.verifyCodeBtn}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotStep('identify');
+                    setError(null);
+                  }}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{t.auth.changeIdentifierBtn}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    {t.auth.emailOrUsername}
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      autoComplete="username"
+                      value={forgotIdentifier}
+                      onChange={(e) => {
+                        setForgotIdentifier(e.target.value);
+                        resetOtpState();
+                      }}
+                      placeholder={t.auth.emailOrUsernamePlaceholder}
+                      className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] pl-10 pr-4 text-sm text-[#101827] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#16A37A]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={sendingOtp}
+                  className="w-full min-h-[46px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] disabled:opacity-60 text-white font-semibold text-sm transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>{sendingOtp ? t.auth.sendingSms : t.auth.sendSmsCode}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{t.auth.backToSignInBtn}</span>
+                </button>
+              </>
+            )
+          ) : isVerifyStep ? (
             <>
               {/* Post-registration SMS Verification Step */}
               <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-[#F5F7FA]/90 dark:bg-[#101827]/80 p-4 space-y-3.5">
@@ -409,9 +802,21 @@ export const AuthPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  {t.auth.password}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {t.auth.password}
+                  </label>
+                  {!isRegister && (
+                    <button
+                      type="button"
+                      disabled={sendingOtp}
+                      onClick={openForgotFlow}
+                      className="text-xs font-semibold text-[#16A37A] hover:underline disabled:opacity-60"
+                    >
+                      {sendingOtp ? t.auth.sendingSms : t.auth.forgotPasswordLink}
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                   <input
@@ -501,7 +906,7 @@ export const AuthPage: React.FC = () => {
           )}
         </form>
 
-        {!isVerifyStep && (
+        {!isVerifyStep && !isForgot && (
           <div className="mt-4 text-center">
             <button
               type="button"
