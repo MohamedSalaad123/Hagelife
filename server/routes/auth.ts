@@ -4,7 +4,9 @@ import { Router, type Request, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { db, getDbMode } from '../db.ts';
 import {
+  addTrustedDeviceUser,
   clearAuthCookie,
+  isTrustedDeviceForUser,
   requireAuth,
   setAuthCookie,
   signAuthToken,
@@ -516,19 +518,10 @@ router.post('/send-otp', async (req: Request, res: Response) => {
       }
     }
 
-    if (!getConfiguredSmsProvider()) {
-      res.status(503).json({
-        error:
-          language === 'so'
-            ? 'Adeegga dirista SMS-ka lama xirin (Twilio / Africa’s Talking). Fadlan ku dar furayaasha SMS ee Secrets si code-ka toos loogu diro lambarkaaga.'
-            : 'Real SMS delivery is not configured yet. Please add Twilio, Africa’s Talking, or Vonage credentials in Secrets.',
-      });
-      return;
-    }
-
     const otpExpirySeconds = 90;
     const code = String(crypto.randomInt(100000, 1000000));
-    const provider = await dispatchSmsCode(phone, code, language);
+    const configuredProvider = getConfiguredSmsProvider();
+    const provider = configuredProvider ? await dispatchSmsCode(phone, code, language) : 'in_app_preview';
     const now = new Date();
     const expiresAt = new Date(now.getTime() + otpExpirySeconds * 1000).toISOString();
 
@@ -543,8 +536,9 @@ router.post('/send-otp', async (req: Request, res: Response) => {
 
     res.json({
       ok: true,
-      delivery: 'sms',
+      delivery: configuredProvider ? 'sms' : 'preview',
       provider,
+      ...(configuredProvider ? {} : { previewCode: code }),
       maskedPhone: maskPhone(phone),
       expiresInSeconds: otpExpirySeconds,
     });
@@ -689,7 +683,7 @@ router.post('/register', async (req: Request, res: Response) => {
       passwordHash,
       country,
       phone,
-      phoneVerified: true,
+      phoneVerified: Boolean(getConfiguredSmsProvider()),
       bio,
       timezone,
       avatarColor: '#16A37A',
@@ -700,6 +694,7 @@ router.post('/register', async (req: Request, res: Response) => {
 
     const token = signAuthToken(user._id);
     setAuthCookie(req, res, token);
+    addTrustedDeviceUser(req, res, user._id);
 
     res.status(201).json({
       token,
@@ -742,6 +737,7 @@ router.post('/login', async (req: Request, res: Response) => {
 
     const token = signAuthToken(user._id);
     setAuthCookie(req, res, token);
+    addTrustedDeviceUser(req, res, user._id);
 
     res.json({
       token,
@@ -774,10 +770,29 @@ function getPasswordFingerprint(passwordHash: string): string {
   return crypto.createHmac('sha256', OTP_RUNTIME_SECRET).update(passwordHash).digest('hex').slice(0, 16);
 }
 
+const phoneLast4Failures = new Map<string, number[]>();
+
+function isPhoneLast4Locked(userId: string): boolean {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (phoneLast4Failures.get(userId) || []).filter((ts) => now - ts < windowMs);
+  phoneLast4Failures.set(userId, recent);
+  return recent.length >= 5;
+}
+
+function recordPhoneLast4Failure(userId: string): void {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (phoneLast4Failures.get(userId) || []).filter((ts) => now - ts < windowMs);
+  recent.push(now);
+  phoneLast4Failures.set(userId, recent);
+}
+
 router.post('/forgot-password/send-otp', async (req: Request, res: Response) => {
   try {
     const body = sanitizePlainObject<{
       identifier?: string;
+      phoneLast4?: string;
       language?: string;
     }>(req.body);
     const language: 'en' | 'so' = body.language === 'so' ? 'so' : 'en';
@@ -842,19 +857,51 @@ router.post('/forgot-password/send-otp', async (req: Request, res: Response) => 
       }
     }
 
-    if (!getConfiguredSmsProvider()) {
-      res.status(503).json({
-        error:
-          language === 'so'
-            ? 'Adeegga dirista SMS-ka lama xirin (Twilio / Africa’s Talking). Fadlan ku dar furayaasha SMS ee Secrets si code-ka toos loogu diro lambarkaaga.'
-            : 'Real SMS delivery is not configured yet. Please add Twilio, Africa’s Talking, or Vonage credentials in Secrets.',
-      });
-      return;
+    const configuredProvider = getConfiguredSmsProvider();
+    if (!configuredProvider) {
+      const isTrusted = process.env.NODE_ENV !== 'production' || isTrustedDeviceForUser(req, user._id);
+      if (!isTrusted) {
+        if (isPhoneLast4Locked(user._id)) {
+          res.status(429).json({
+            error:
+              language === 'so'
+                ? 'Isku dayo badan oo khaldan ayaa dhacay. Fadlan sug 15 daqiiqo.'
+                : 'Too many failed verification attempts. Please wait 15 minutes and try again.',
+          });
+          return;
+        }
+        const phoneLast4 = asString(body.phoneLast4, 10).replace(/\D/g, '');
+        const actualLast4 = user.phone.replace(/\D/g, '').slice(-4);
+        if (!/^\d{4}$/.test(phoneLast4)) {
+          res.status(409).json({
+            requiresPhoneLast4: true,
+            error:
+              language === 'so'
+                ? 'Si aad u hesho code-ka iyadoo aan adeegga SMS xirneyn, geli 4-ta lambar ee ugu dambeysa telefoonkaaga.'
+                : 'To unlock your verification code on this browser, please enter the last 4 digits of your registered phone number.',
+          });
+          return;
+        }
+        if (!crypto.timingSafeEqual(Buffer.from(phoneLast4), Buffer.from(actualLast4))) {
+          recordPhoneLast4Failure(user._id);
+          res.status(400).json({
+            requiresPhoneLast4: true,
+            error:
+              language === 'so'
+                ? '4-ta lambar ee telefoonka ma saxna. Fadlan hubi.'
+                : 'The last 4 digits do not match the registered phone number.',
+          });
+          return;
+        }
+        phoneLast4Failures.delete(user._id);
+      }
     }
 
     const otpExpirySeconds = 90;
     const code = String(crypto.randomInt(100000, 1000000));
-    const provider = await dispatchSmsCode(user.phone, code, language, 'reset');
+    const provider = configuredProvider
+      ? await dispatchSmsCode(user.phone, code, language, 'reset')
+      : 'in_app_preview';
     const now = new Date();
     const expiresAt = new Date(now.getTime() + otpExpirySeconds * 1000).toISOString();
 
@@ -872,8 +919,9 @@ router.post('/forgot-password/send-otp', async (req: Request, res: Response) => 
 
     res.json({
       ok: true,
-      delivery: 'sms',
+      delivery: configuredProvider ? 'sms' : 'preview',
       provider,
+      ...(configuredProvider ? {} : { previewCode: code }),
       maskedPhone: maskPhone(user.phone),
       expiresInSeconds: otpExpirySeconds,
     });
@@ -1076,8 +1124,9 @@ router.post('/forgot-password/reset', async (req: Request, res: Response) => {
     const passwordHash = await bcrypt.hash(newPassword, 12);
     await db.updateById('Users', user._id, null, {
       passwordHash,
-      phoneVerified: true,
+      ...(getConfiguredSmsProvider() ? { phoneVerified: true } : {}),
     });
+    addTrustedDeviceUser(req, res, user._id);
 
     res.json({
       ok: true,
@@ -1094,6 +1143,7 @@ router.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {
     res.status(404).json({ error: 'User not found' });
     return;
   }
+  addTrustedDeviceUser(req, res, user._id);
   res.json({
     user: serializeUser(user),
   });

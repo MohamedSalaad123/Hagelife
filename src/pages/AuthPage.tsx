@@ -48,6 +48,9 @@ export const AuthPage: React.FC = () => {
   const [country, setCountry] = useState(() => guessDefaultCountryFromTimezone(initialTz));
   const [localPhone, setLocalPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [previewCode, setPreviewCode] = useState<string | null>(null);
+  const [requiresPhoneLast4, setRequiresPhoneLast4] = useState(false);
+  const [phoneLast4, setPhoneLast4] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
   const [otpSentTo, setOtpSentTo] = useState<string | null>(null);
   const [otpSentPhone, setOtpSentPhone] = useState<string | null>(null);
@@ -87,6 +90,7 @@ export const AuthPage: React.FC = () => {
     setOtpSentPhone(null);
     setOtpSecondsLeft(0);
     setOtpCode('');
+    setPreviewCode(null);
   };
 
   const requestSmsOtp = async (): Promise<boolean> => {
@@ -99,7 +103,8 @@ export const AuthPage: React.FC = () => {
     try {
       const res = await apiRequest<{
         ok: boolean;
-        delivery: 'sms';
+        delivery: 'sms' | 'preview';
+        previewCode?: string;
         maskedPhone: string;
         expiresInSeconds?: number;
       }>('/api/auth/send-otp', {
@@ -113,6 +118,7 @@ export const AuthPage: React.FC = () => {
       });
       setOtpSentTo(res.maskedPhone || fullPhonePreview);
       setOtpSentPhone(fullPhonePreview);
+      setPreviewCode(res.previewCode || null);
       setOtpSecondsLeft(res.expiresInSeconds ?? 90);
       setResendCooldown(25);
       return true;
@@ -133,22 +139,43 @@ export const AuthPage: React.FC = () => {
     setError(null);
     setSendingOtp(true);
     try {
-      const res = await apiRequest<{
-        ok: boolean;
-        delivery: 'sms';
-        maskedPhone: string;
-        expiresInSeconds?: number;
-      }>('/api/auth/forgot-password/send-otp', {
+      const resp = await fetch('/api/auth/forgot-password/send-otp', {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'include',
         body: JSON.stringify({
           identifier: targetIdentifier,
+          phoneLast4: requiresPhoneLast4 ? phoneLast4.trim() : undefined,
           language,
         }),
       });
-      setOtpSentTo(res.maskedPhone);
+      const data = (await resp.json().catch(() => null)) as {
+        ok?: boolean;
+        delivery?: 'sms' | 'preview';
+        previewCode?: string;
+        maskedPhone?: string;
+        expiresInSeconds?: number;
+        requiresPhoneLast4?: boolean;
+        error?: string;
+      } | null;
+
+      if (!resp.ok) {
+        if (data?.requiresPhoneLast4) {
+          setRequiresPhoneLast4(true);
+        }
+        throw new Error(data?.error || `Request failed (${resp.status})`);
+      }
+
+      setOtpSentTo(data?.maskedPhone || '');
       setOtpSentPhone(targetIdentifier.toLowerCase());
-      setOtpSecondsLeft(res.expiresInSeconds ?? 90);
+      setPreviewCode(data?.previewCode || null);
+      setOtpSecondsLeft(data?.expiresInSeconds ?? 90);
       setResendCooldown(25);
+      setRequiresPhoneLast4(false);
+      setPhoneLast4('');
       return true;
     } catch (err) {
       setError((err as Error).message);
@@ -163,6 +190,8 @@ export const AuthPage: React.FC = () => {
     setMode('forgot');
     setForgotIdentifier(prefilled);
     setResetToken(null);
+    setRequiresPhoneLast4(false);
+    setPhoneLast4('');
     setNewPassword('');
     setConfirmNewPassword('');
     resetOtpState();
@@ -337,6 +366,8 @@ export const AuthPage: React.FC = () => {
     setRegisterStep('details');
     setForgotStep('identify');
     setResetToken(null);
+    setRequiresPhoneLast4(false);
+    setPhoneLast4('');
     setNewPassword('');
     setConfirmNewPassword('');
     resetOtpState();
@@ -565,6 +596,27 @@ export const AuthPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {previewCode && (
+                    <div className="rounded-xl border border-[#D6A84B]/40 bg-[#D6A84B]/10 px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#D6A84B]">{t.auth.smsPreviewLabel}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-base font-bold tracking-[0.2em] text-[#101827] dark:text-white">
+                            {previewCode}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setOtpCode(previewCode)}
+                            className="rounded-lg bg-[#D6A84B] hover:bg-[#c5963a] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors"
+                          >
+                            {t.auth.smsAutoFill}
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">{t.auth.smsPreviewHint}</p>
+                    </div>
+                  )}
+
                   <input
                     type="text"
                     inputMode="numeric"
@@ -625,6 +677,8 @@ export const AuthPage: React.FC = () => {
                       value={forgotIdentifier}
                       onChange={(e) => {
                         setForgotIdentifier(e.target.value);
+                        setRequiresPhoneLast4(false);
+                        setPhoneLast4('');
                         resetOtpState();
                       }}
                       placeholder={t.auth.emailOrUsernamePlaceholder}
@@ -632,6 +686,29 @@ export const AuthPage: React.FC = () => {
                     />
                   </div>
                 </div>
+
+                {requiresPhoneLast4 && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      {t.auth.phoneLast4Label}
+                    </label>
+                    <div className="relative">
+                      <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={4}
+                        required
+                        autoFocus
+                        value={phoneLast4}
+                        onChange={(e) => setPhoneLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder={t.auth.phoneLast4Placeholder}
+                        className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] pl-10 pr-4 text-sm font-mono tracking-widest text-[#101827] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#16A37A]"
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t.auth.phoneLast4Hint}</p>
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -687,6 +764,27 @@ export const AuthPage: React.FC = () => {
                     </span>
                   </div>
                 </div>
+
+                {previewCode && (
+                  <div className="rounded-xl border border-[#D6A84B]/40 bg-[#D6A84B]/10 px-3.5 py-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#D6A84B]">{t.auth.smsPreviewLabel}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-base font-bold tracking-[0.2em] text-[#101827] dark:text-white">
+                          {previewCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setOtpCode(previewCode)}
+                          className="rounded-lg bg-[#D6A84B] hover:bg-[#c5963a] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors"
+                        >
+                          {t.auth.smsAutoFill}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">{t.auth.smsPreviewHint}</p>
+                  </div>
+                )}
 
                 <input
                   type="text"

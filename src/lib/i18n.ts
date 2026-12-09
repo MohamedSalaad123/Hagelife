@@ -75,6 +75,10 @@ export const translations = {
       changeIdentifierBtn: 'Back / Change Email or Username',
       identifierRequiredForForgot: 'Please enter your email or username first.',
       resetSuccessMsg: 'Password updated successfully! Sign in with your new password.',
+      smsPreviewHint: 'In-app verification mode (real SMS activates when Twilio/Africa’s Talking keys are added).',
+      phoneLast4Label: 'Last 4 digits of your registered phone',
+      phoneLast4Placeholder: 'e.g. 0000',
+      phoneLast4Hint: 'Confirm the last 4 digits of the phone number registered to this account.',
     },
     dashboard: {
       title: 'Overview',
@@ -464,6 +468,10 @@ export const translations = {
       changeIdentifierBtn: 'Dib u noqo / Beddel Email ama Username',
       identifierRequiredForForgot: 'Fadlan marka hore geli Email-kaaga ama Username-kaaga.',
       resetSuccessMsg: 'Furaha sirta waa la beddelay! Fadlan ku soo gal furahaaga cusub.',
+      smsPreviewHint: 'Habka xaqiijinta gudaha (SMS-ka tooska ah wuxuu shaqaynayaa marka furayaasha SMS lagu daro).',
+      phoneLast4Label: '4-ta lambar ee ugu dambeysa telefoonkaaga',
+      phoneLast4Placeholder: 'tusaale: 0000',
+      phoneLast4Hint: 'Xaqiiji 4-ta lambar ee ugu dambeysa lambarka akoonkan ku diiwaangashan.',
     },
     dashboard: {
       title: 'Guudmar',
