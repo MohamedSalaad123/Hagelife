@@ -87,3 +87,45 @@ export async function downloadAuthorizedFile(path: string, filename: string): Pr
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+export async function fetchVaultFileBlob(
+  itemId: string,
+  vaultToken: string,
+  preview = false
+): Promise<Blob> {
+  const headers = new Headers();
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+  headers.set('X-Vault-Token', vaultToken);
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+  const url = `/api/vault/${encodeURIComponent(itemId)}/file${preview ? '?preview=1' : ''}`;
+  const res = await fetch(url, { headers, credentials: 'include' });
+  if (!res.ok) {
+    let msg = 'Unable to load file';
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json?.error) msg = json.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return res.blob();
+}
+
+export async function downloadVaultFile(
+  itemId: string,
+  vaultToken: string,
+  filename: string
+): Promise<void> {
+  const blob = await fetchVaultFileBlob(itemId, vaultToken, false);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'vault-document';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

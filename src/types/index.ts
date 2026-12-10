@@ -11,6 +11,7 @@ export interface UserProfile {
   phone?: string;
   phoneVerified?: boolean;
   hasAppPin?: boolean;
+  hasVaultPin?: boolean;
   hasBiometricCredential?: boolean;
   bio?: string;
   timezone?: string;
@@ -213,6 +214,27 @@ export interface NoteItem {
   content: string;
   category: string;
   isIslamic?: boolean;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export type VaultCategory = 'certificate' | 'id' | 'photo' | 'document';
+
+export interface VaultItem {
+  _id: string;
+  title: string;
+  category: VaultCategory;
+  docNumber?: string;
+  issuer?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  notes: string;
+  isFavorite?: boolean;
+  hasFile: boolean;
+  fileId?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number;
   updatedAt: string;
   createdAt: string;
 }

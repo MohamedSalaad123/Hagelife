@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { Router, type Response } from 'express';
 import { db, type CollectionName } from '../db.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
@@ -289,6 +291,13 @@ router.delete('/reset-data', async (req: AuthRequest, res: Response) => {
   const userId = req.userId!;
   for (const col of USER_COLLECTIONS) {
     await db.deleteMany(col, { userId } as never);
+  }
+  await db.deleteMany('VaultItems', { userId } as never);
+  await db.deleteMany('VaultFiles', { userId } as never);
+  const vaultRoot = path.resolve(process.cwd(), 'data', 'vault_files');
+  const safeUserDir = path.resolve(vaultRoot, path.basename(userId));
+  if (safeUserDir.startsWith(vaultRoot + path.sep) && fs.existsSync(safeUserDir)) {
+    await fs.promises.rm(safeUserDir, { recursive: true, force: true }).catch(() => {});
   }
   await ensureUserDefaults(userId);
   res.json({ ok: true });

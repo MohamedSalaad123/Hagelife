@@ -25,6 +25,8 @@ import {
   type NoteDoc,
   type ReminderDoc,
   type SettingsDoc,
+  type VaultItemDoc,
+  type VaultFileDoc,
 } from './models/schemas.ts';
 
 export interface CollectionMap {
@@ -49,6 +51,8 @@ export interface CollectionMap {
   Notes: NoteDoc;
   Reminders: ReminderDoc;
   Settings: SettingsDoc;
+  VaultItems: VaultItemDoc;
+  VaultFiles: VaultFileDoc;
 }
 
 export type CollectionName = keyof CollectionMap;
@@ -75,6 +79,8 @@ const COLLECTION_NAMES: CollectionName[] = [
   'Notes',
   'Reminders',
   'Settings',
+  'VaultItems',
+  'VaultFiles',
 ];
 
 type LocalDbShape = {
@@ -104,6 +110,8 @@ function createEmptyDb(): LocalDbShape {
     Notes: [],
     Reminders: [],
     Settings: [],
+    VaultItems: [],
+    VaultFiles: [],
   };
 }
 

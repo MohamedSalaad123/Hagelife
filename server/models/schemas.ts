@@ -19,6 +19,7 @@ export interface UserDoc {
   email: string;
   passwordHash: string;
   appPinHash?: string;
+  vaultPinHash?: string;
   biometricCredentials?: BiometricCredentialDoc[];
   country?: string;
   phone?: string;
@@ -245,6 +246,40 @@ export interface NoteDoc {
   createdAt: string;
 }
 
+export type VaultCategory = 'certificate' | 'id' | 'photo' | 'document';
+
+export interface VaultItemDoc {
+  _id: string;
+  userId: string;
+  title: string;
+  category: VaultCategory;
+  docNumber?: string;
+  issuer?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  notes: string;
+  isFavorite?: boolean;
+  hasFile: boolean;
+  fileId?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface VaultFileDoc {
+  _id: string;
+  userId: string;
+  vaultItemId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  storage: 'mongo' | 'local';
+  dataBase64?: string;
+  createdAt: string;
+}
+
 export interface NotificationPreferences {
   enabled: boolean;
   browserPushEnabled: boolean;
@@ -322,6 +357,7 @@ const userSchema = new Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   appPinHash: { type: String, default: '' },
+  vaultPinHash: { type: String, default: '' },
   biometricCredentials: {
     type: [
       {
@@ -626,6 +662,36 @@ const phoneOtpSchema = new Schema({
   createdAt: { type: String, required: true },
 });
 
+const vaultItemSchema = new Schema({
+  userId: { type: String, required: true, index: true },
+  title: { type: String, required: true },
+  category: { type: String, enum: ['certificate', 'id', 'photo', 'document'], required: true, index: true },
+  docNumber: { type: String, default: '' },
+  issuer: { type: String, default: '' },
+  issueDate: { type: String, default: '' },
+  expiryDate: { type: String, default: '' },
+  notes: { type: String, default: '' },
+  isFavorite: { type: Boolean, default: false },
+  hasFile: { type: Boolean, default: false },
+  fileId: { type: String, default: '' },
+  fileName: { type: String, default: '' },
+  mimeType: { type: String, default: '' },
+  fileSize: { type: Number, default: 0 },
+  updatedAt: { type: String, required: true },
+  createdAt: { type: String, required: true },
+});
+
+const vaultFileSchema = new Schema({
+  userId: { type: String, required: true, index: true },
+  vaultItemId: { type: String, required: true, index: true },
+  fileName: { type: String, required: true },
+  mimeType: { type: String, required: true },
+  size: { type: Number, required: true },
+  storage: { type: String, enum: ['mongo', 'local'], required: true },
+  dataBase64: { type: String, default: '' },
+  createdAt: { type: String, required: true },
+});
+
 export const MongoModels = {
   Users: mongoose.models.Users || mongoose.model('Users', userSchema),
   PhoneOtps: mongoose.models.PhoneOtps || mongoose.model('PhoneOtps', phoneOtpSchema),
@@ -648,4 +714,6 @@ export const MongoModels = {
   Notes: mongoose.models.Notes || mongoose.model('Notes', noteSchema),
   Reminders: mongoose.models.Reminders || mongoose.model('Reminders', reminderSchema),
   Settings: mongoose.models.Settings || mongoose.model('Settings', settingsSchema),
+  VaultItems: mongoose.models.VaultItems || mongoose.model('VaultItems', vaultItemSchema),
+  VaultFiles: mongoose.models.VaultFiles || mongoose.model('VaultFiles', vaultFileSchema),
 };

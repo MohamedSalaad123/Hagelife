@@ -6,6 +6,7 @@ import {
   MoonStar,
   CheckSquare,
   HeartPulse,
+  FolderLock,
   Settings,
   Sun,
   Moon,
@@ -40,6 +41,7 @@ export const Layout: React.FC = () => {
     { to: '/worship', label: t.nav.worship, icon: MoonStar, end: false },
     { to: '/life', label: t.nav.life, icon: CheckSquare, end: false },
     { to: '/health', label: t.nav.health, icon: HeartPulse, end: false },
+    { to: '/vault', label: t.nav.vault, icon: FolderLock, end: false },
     { to: '/settings', label: t.nav.settings, icon: Settings, end: false },
   ];
 
@@ -202,6 +204,18 @@ export const Layout: React.FC = () => {
           >
             <Lock className="h-4 w-4" />
           </button>
+          <NavLink
+            to="/vault"
+            className={({ isActive }) =>
+              `min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg ${
+                isActive ? 'text-[#16A37A]' : 'text-slate-600 dark:text-slate-300'
+              }`
+            }
+            title={t.nav.vault}
+            aria-label={t.nav.vault}
+          >
+            <FolderLock className="h-4.5 w-4.5" />
+          </NavLink>
           <NavLink
             to="/settings"
             className={({ isActive }) =>

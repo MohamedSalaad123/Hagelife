@@ -11,6 +11,7 @@ import { FinancePage } from './pages/FinancePage.tsx';
 import { HealthPage } from './pages/HealthPage.tsx';
 import { LifePage } from './pages/LifePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
+import { VaultPage } from './pages/VaultPage.tsx';
 import { WorshipPage } from './pages/WorshipPage.tsx';
 
 const AppRoutes: React.FC = () => {
@@ -40,6 +41,7 @@ const AppRoutes: React.FC = () => {
         <Route path="/worship" element={<WorshipPage />} />
         <Route path="/life" element={<LifePage />} />
         <Route path="/health" element={<HealthPage />} />
+        <Route path="/vault" element={<VaultPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

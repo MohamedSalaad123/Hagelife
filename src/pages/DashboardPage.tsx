@@ -7,6 +7,8 @@ import {
   Circle,
   Droplets,
   Dumbbell,
+  FolderLock,
+  Lock,
   MoonStar,
   PiggyBank,
   Plus,
@@ -34,7 +36,7 @@ import {
 import type { DashboardData } from '../types/index.ts';
 
 export const DashboardPage: React.FC = () => {
-  const { settings, t, theme } = useApp();
+  const { user, settings, t, theme } = useApp();
   const navigate = useNavigate();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -182,6 +184,14 @@ export const DashboardPage: React.FC = () => {
           >
             <Droplets className="h-3.5 w-3.5 text-sky-500" />
             <span>{t.dashboard.logWater}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/vault')}
+            className="min-h-[40px] flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] hover:bg-slate-50 dark:hover:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-[#101827] dark:text-white transition-colors whitespace-nowrap"
+          >
+            <FolderLock className="h-3.5 w-3.5 text-[#16A37A]" />
+            <span>{t.nav.vaultShort}</span>
           </button>
         </div>
       </div>
@@ -559,6 +569,37 @@ export const DashboardPage: React.FC = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Private Vault Card */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2638] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="h-11 w-11 rounded-xl bg-[#16A37A]/12 text-[#16A37A] flex items-center justify-center shrink-0">
+            <FolderLock className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-base font-semibold text-[#101827] dark:text-white">
+                {t.vault.title}
+              </h2>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#D6A84B]">
+                <Lock className="h-3 w-3" />
+                <span>{user?.hasVaultPin ? t.vault.pinActiveLabel : t.vault.pinNotSetLabel}</span>
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {t.vault.subtitle}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => navigate('/vault')}
+          className="min-h-[42px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
+        >
+          {t.vault.openVaultBtn}
+        </button>
       </div>
     </div>
   );

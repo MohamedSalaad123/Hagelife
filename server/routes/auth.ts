@@ -364,6 +364,7 @@ function serializeUser(user: UserDoc) {
     phone: user.phone || '',
     phoneVerified: Boolean(user.phoneVerified),
     hasAppPin: Boolean(user.appPinHash),
+    hasVaultPin: Boolean(user.vaultPinHash),
     hasBiometricCredential: Boolean(user.biometricCredentials && user.biometricCredentials.length > 0),
     bio: user.bio || '',
     timezone: resolveTimezone(user.timezone),

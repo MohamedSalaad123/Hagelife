@@ -18,6 +18,7 @@ import { fitnessRouter, healthRouter, nutritionRouter } from './server/routes/he
 import { goalsRouter, habitsRouter, notesRouter, tasksRouter } from './server/routes/life.ts';
 import settingsRouter from './server/routes/settings.ts';
 import notificationsRouter from './server/routes/notifications.ts';
+import vaultRouter from './server/routes/vault.ts';
 import { prayersRouter, tasbihRouter, worshipHabitsRouter } from './server/routes/worship.ts';
 
 async function startServer() {
@@ -52,6 +53,7 @@ async function startServer() {
   app.use('/api/nutrition', nutritionRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/notifications', notificationsRouter);
+  app.use('/api/vault', express.json({ limit: '15mb' }), vaultRouter);
 
   const distPath = path.resolve(process.cwd(), 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distPath);

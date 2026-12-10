@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Circle,
   Edit3,
   Flame,
+  FolderLock,
   Plus,
   Search,
   Target,
@@ -20,6 +21,7 @@ type LifeTab = 'tasks' | 'habits' | 'goals' | 'notes';
 
 export const LifePage: React.FC = () => {
   const { t } = useApp();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get('tab') as LifeTab) || 'tasks';
   const [tab, setTab] = useState<LifeTab>(initialTab);
@@ -154,13 +156,23 @@ export const LifePage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#101827] dark:text-white">
-          {t.life.title}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          {t.life.subtitle}
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#101827] dark:text-white">
+            {t.life.title}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            {t.life.subtitle}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/vault')}
+          className="min-h-[40px] self-start sm:self-center inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2638] hover:bg-slate-50 dark:hover:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-[#101827] dark:text-white transition-colors whitespace-nowrap shrink-0"
+        >
+          <FolderLock className="h-4 w-4 text-[#16A37A]" />
+          <span>{t.nav.vault}</span>
+        </button>
       </div>
 
       <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/70 dark:bg-[#1B2638] p-1 border border-slate-200 dark:border-slate-800 w-fit">

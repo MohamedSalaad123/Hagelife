@@ -4,6 +4,7 @@ import {
   Database,
   Download,
   Fingerprint,
+  FolderLock,
   Lock,
   LogOut,
   Phone,
@@ -13,6 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { CountryCodeSelect } from '../components/CountryCodeSelect.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
@@ -43,6 +45,7 @@ export const SettingsPage: React.FC = () => {
     removeBiometric,
     logout,
   } = useApp();
+  const navigate = useNavigate();
   const {
     preferences: notifPrefs,
     browserPermission,
@@ -90,7 +93,9 @@ export const SettingsPage: React.FC = () => {
   }, [user, settings.timezone]);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pinForm, setPinForm] = useState({ pin: '', currentPassword: '' });
+  const [vaultPinForm, setVaultPinForm] = useState({ newPin: '', confirmPin: '', currentPassword: '' });
   const [savingPin, setSavingPin] = useState(false);
+  const [savingVaultPin, setSavingVaultPin] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
 
   const [confirmClear, setConfirmClear] = useState(false);
@@ -205,6 +210,41 @@ export const SettingsPage: React.FC = () => {
       setError((err as Error).message);
     } finally {
       setSavingPin(false);
+    }
+  };
+
+  const handleSaveVaultPinFromSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSavingVaultPin(true);
+    try {
+      if (user?.hasVaultPin) {
+        await apiRequest('/api/vault/pin', {
+          method: 'PUT',
+          body: JSON.stringify({
+            newPin: vaultPinForm.newPin,
+            confirmPin: vaultPinForm.confirmPin,
+            currentPassword: vaultPinForm.currentPassword,
+            language: settings.language,
+          }),
+        });
+      } else {
+        await apiRequest('/api/vault/pin/setup', {
+          method: 'POST',
+          body: JSON.stringify({
+            pin: vaultPinForm.newPin,
+            confirmPin: vaultPinForm.confirmPin,
+            language: settings.language,
+          }),
+        });
+      }
+      setVaultPinForm({ newPin: '', confirmPin: '', currentPassword: '' });
+      await refreshSession();
+      showStatus(t.vault.pinUpdatedMsg);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingVaultPin(false);
     }
   };
 
@@ -736,6 +776,83 @@ export const SettingsPage: React.FC = () => {
                 {t.appLock.biometricDeviceHint}
               </p>
             </div>
+
+            {/* Dedicated Private Vault PIN */}
+            <form onSubmit={handleSaveVaultPinFromSettings} className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <FolderLock className="h-4 w-4 text-[#16A37A]" />
+                    <h4 className="text-sm font-semibold text-[#101827] dark:text-white">
+                      {t.vault.settingsSectionTitle}
+                    </h4>
+                    <span className="text-xs font-medium text-[#16A37A]">
+                      · {user?.hasVaultPin ? t.vault.pinActiveLabel : t.vault.pinNotSetLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {t.vault.settingsSectionDesc}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/vault')}
+                  className="shrink-0 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-[#16A37A] hover:bg-[#16A37A]/10"
+                >
+                  {t.nav.vaultShort}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  pattern="\d{4,6}"
+                  required
+                  placeholder={t.vault.newPinLabel}
+                  value={vaultPinForm.newPin}
+                  onChange={(e) =>
+                    setVaultPinForm({ ...vaultPinForm, newPin: e.target.value.replace(/\D/g, '').slice(0, 6) })
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono tracking-widest"
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  pattern="\d{4,6}"
+                  required
+                  placeholder={t.vault.confirmPinLabel}
+                  value={vaultPinForm.confirmPin}
+                  onChange={(e) =>
+                    setVaultPinForm({ ...vaultPinForm, confirmPin: e.target.value.replace(/\D/g, '').slice(0, 6) })
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm font-mono tracking-widest"
+                />
+              </div>
+
+              {user?.hasVaultPin && (
+                <input
+                  type="password"
+                  required
+                  placeholder={t.appLock.currentPasswordPlaceholder}
+                  value={vaultPinForm.currentPassword}
+                  onChange={(e) =>
+                    setVaultPinForm({ ...vaultPinForm, currentPassword: e.target.value })
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F5F7FA] dark:bg-[#101827] px-3 text-sm"
+                />
+              )}
+
+              <button
+                type="submit"
+                disabled={savingVaultPin}
+                className="min-h-[38px] rounded-xl bg-[#16A37A] hover:bg-[#138a67] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white"
+              >
+                {t.vault.saveNewPinBtn}
+              </button>
+            </form>
           </div>
         </div>
 
