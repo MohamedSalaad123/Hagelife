@@ -1340,7 +1340,7 @@ export const WorshipPage: React.FC = () => {
                         type="file"
                         accept="audio/*"
                         onChange={handleCustomAudioUpload}
-                        className="hidden"
+                        className="sr-only"
                       />
                     </div>
                   </div>

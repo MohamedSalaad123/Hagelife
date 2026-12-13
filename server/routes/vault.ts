@@ -167,7 +167,12 @@ function parseUploadedFile(rawFile: unknown): ParsedFilePayload {
   }>(rawFile);
   const fileName = sanitizeFileName(asRequiredString(obj.fileName, 'File name', 180));
   const rawMimeInput = asRequiredString(obj.mimeType, 'File type', 120).toLowerCase();
-  const rawMime = rawMimeInput === 'image/jpg' ? 'image/jpeg' : rawMimeInput;
+  const rawMime =
+    rawMimeInput === 'image/jpg' || rawMimeInput === 'image/pjpeg'
+      ? 'image/jpeg'
+      : rawMimeInput === 'image/x-png'
+        ? 'image/png'
+        : rawMimeInput;
   if (!ALLOWED_MIME_TYPES.has(rawMime)) {
     throw new Error('Unsupported file type. Upload JPG, PNG, WEBP, GIF, HEIC, PDF, TXT, or DOC/DOCX.');
   }

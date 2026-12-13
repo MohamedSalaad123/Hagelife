@@ -45,6 +45,7 @@ interface AppContextValue {
 }
 
 const LOCK_STORAGE_KEY = 'hagelife_app_locked';
+const PICKER_ACTIVE_STORAGE_KEY = 'hagelife_file_picker_until';
 
 const DEFAULT_SETTINGS: UserSettings = {
   _id: '',
@@ -112,6 +113,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const filePickerActiveUntilRef = useRef<number>(0);
   const pickerGraceTimerRef = useRef<number | null>(null);
 
+  const getPickerActiveUntil = useCallback((): number => {
+    let stored = 0;
+    try {
+      const raw = sessionStorage.getItem(PICKER_ACTIVE_STORAGE_KEY);
+      if (raw) stored = Number(raw) || 0;
+    } catch {
+      // ignore
+    }
+    const maxTs = Math.max(filePickerActiveUntilRef.current, stored);
+    filePickerActiveUntilRef.current = maxTs;
+    return maxTs;
+  }, []);
+
+  const setPickerActiveUntil = useCallback((untilMs: number) => {
+    filePickerActiveUntilRef.current = untilMs;
+    try {
+      if (untilMs > 0) {
+        sessionStorage.setItem(PICKER_ACTIVE_STORAGE_KEY, String(untilMs));
+      } else {
+        sessionStorage.removeItem(PICKER_ACTIVE_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const clearPickerGraceTimer = useCallback(() => {
     if (pickerGraceTimerRef.current !== null) {
       window.clearTimeout(pickerGraceTimerRef.current);
@@ -121,26 +148,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const beginFilePicker = useCallback(() => {
     clearPickerGraceTimer();
-    filePickerActiveUntilRef.current = Date.now() + 5 * 60 * 1000;
-  }, [clearPickerGraceTimer]);
+    setPickerActiveUntil(Date.now() + 10 * 60 * 1000);
+  }, [clearPickerGraceTimer, setPickerActiveUntil]);
 
   const endFilePicker = useCallback(
-    (delayMs = 800) => {
+    (delayMs = 4000) => {
       clearPickerGraceTimer();
-      if (filePickerActiveUntilRef.current <= Date.now()) {
-        filePickerActiveUntilRef.current = 0;
+      const activeUntil = getPickerActiveUntil();
+      if (activeUntil <= Date.now()) {
+        setPickerActiveUntil(0);
         return;
       }
       pickerGraceTimerRef.current = window.setTimeout(() => {
-        filePickerActiveUntilRef.current = 0;
+        setPickerActiveUntil(0);
         pickerGraceTimerRef.current = null;
       }, delayMs);
     },
-    [clearPickerGraceTimer]
+    [clearPickerGraceTimer, getPickerActiveUntil, setPickerActiveUntil]
   );
 
   const finishFilePicker = useCallback(() => {
-    endFilePicker(800);
+    endFilePicker(4000);
   }, [endFilePicker]);
 
   useEffect(() => {
@@ -154,20 +182,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const onDocumentFileFinish = (event: Event) => {
       const target = event.target as HTMLElement | null;
       if (target instanceof HTMLInputElement && target.type === 'file') {
-        endFilePicker(800);
+        endFilePicker(4000);
       }
     };
 
     const onWindowReturn = () => {
-      if (Date.now() < filePickerActiveUntilRef.current) {
-        // Mobile browsers fire focus/visible before input.onchange; keep a brief grace window
-        // and re-arm auto-lock automatically even if the user canceled without firing 'cancel'.
-        endFilePicker(2500);
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() < getPickerActiveUntil()) {
+        // Mobile browsers often fire focus/visible before input.onchange (or while resolving cloud files).
+        // Keep an 8s grace window while visible; if the tab hides again for a sub-picker, cancel this timer.
+        endFilePicker(8000);
       }
     };
 
-    const onVisibilityReturn = () => {
-      if (document.visibilityState === 'visible') {
+    const onVisibilityChangeForPicker = () => {
+      if (document.visibilityState === 'hidden') {
+        if (Date.now() < getPickerActiveUntil()) {
+          // User switched into or between native picker activities — pause countdown until visible again.
+          clearPickerGraceTimer();
+        }
+      } else if (document.visibilityState === 'visible') {
         onWindowReturn();
       }
     };
@@ -176,17 +210,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.addEventListener('change', onDocumentFileFinish, true);
     document.addEventListener('cancel', onDocumentFileFinish, true);
     window.addEventListener('focus', onWindowReturn);
-    document.addEventListener('visibilitychange', onVisibilityReturn);
+    document.addEventListener('visibilitychange', onVisibilityChangeForPicker);
 
     return () => {
       document.removeEventListener('click', onDocumentClickCapture, true);
       document.removeEventListener('change', onDocumentFileFinish, true);
       document.removeEventListener('cancel', onDocumentFileFinish, true);
       window.removeEventListener('focus', onWindowReturn);
-      document.removeEventListener('visibilitychange', onVisibilityReturn);
+      document.removeEventListener('visibilitychange', onVisibilityChangeForPicker);
       clearPickerGraceTimer();
     };
-  }, [beginFilePicker, endFilePicker, clearPickerGraceTimer]);
+  }, [beginFilePicker, endFilePicker, clearPickerGraceTimer, getPickerActiveUntil]);
 
   useEffect(() => {
     applyThemeClass(settings.theme);
@@ -244,13 +278,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const lockApp = useCallback(() => {
     if (!user) return;
+    clearPickerGraceTimer();
+    setPickerActiveUntil(0);
     try {
       localStorage.setItem(LOCK_STORAGE_KEY, '1');
     } catch {
       // ignore
     }
     setIsLocked(true);
-  }, [user]);
+  }, [user, clearPickerGraceTimer, setPickerActiveUntil]);
 
   const unlockApp = async (credential: string) => {
     const res = await apiRequest<{ ok: boolean; user: UserProfile }>('/api/auth/unlock', {
@@ -300,7 +336,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!user || settings.autoLockOnLeave === false) return;
 
     const handleLeave = () => {
-      if (Date.now() < filePickerActiveUntilRef.current) {
+      if (Date.now() < getPickerActiveUntil()) {
         return;
       }
 
@@ -346,7 +382,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [user, settings.autoLockOnLeave, settings.autoLockMode]);
+  }, [user, settings.autoLockOnLeave, settings.autoLockMode, getPickerActiveUntil]);
 
   const login = async (email: string, password: string) => {
     const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
@@ -383,6 +419,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = async () => {
+    clearPickerGraceTimer();
+    setPickerActiveUntil(0);
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setAuthToken(null);
     try {

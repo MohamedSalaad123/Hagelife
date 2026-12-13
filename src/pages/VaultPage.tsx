@@ -54,6 +54,7 @@ const ACCEPTED_MIME_TYPES = new Set([
 const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
@@ -65,9 +66,12 @@ const EXT_TO_MIME: Record<string, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 
+const VAULT_PICKER_DRAFT_KEY = 'hagelife_vault_picker_draft';
+
 function resolveFileMimeType(file: File): string {
   const raw = (file.type || '').trim().toLowerCase();
-  if (raw === 'image/jpg') return 'image/jpeg';
+  if (raw === 'image/jpg' || raw === 'image/pjpeg') return 'image/jpeg';
+  if (raw === 'image/x-png') return 'image/png';
   if (raw && raw !== 'application/octet-stream') return raw;
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   return EXT_TO_MIME[ext] || raw || 'application/octet-stream';
@@ -140,10 +144,18 @@ async function optimizeImageIfNeeded(file: File): Promise<VaultFileDraft> {
     if (!ctx) throw new Error('Canvas unavailable');
     ctx.drawImage(img, 0, 0, w, h);
 
-    const outMime = mime === 'image/png' ? 'image/png' : 'image/jpeg';
-    const dataUrl = canvas.toDataURL(outMime, 0.85);
-    const base64Part = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl;
-    const approxBytes = Math.round((base64Part.length * 3) / 4);
+    let outMime = mime === 'image/png' ? 'image/png' : 'image/jpeg';
+    let dataUrl = canvas.toDataURL(outMime, 0.85);
+    let base64Part = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl;
+    let approxBytes = Math.round((base64Part.length * 3) / 4);
+
+    if (outMime === 'image/png' && approxBytes > 3.5 * 1024 * 1024) {
+      outMime = 'image/jpeg';
+      dataUrl = canvas.toDataURL(outMime, 0.88);
+      base64Part = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl;
+      approxBytes = Math.round((base64Part.length * 3) / 4);
+    }
+
     if (approxBytes <= file.size) {
       return {
         fileName: outMime === 'image/jpeg' ? file.name.replace(/\.[^.]+$/, '.jpg') : file.name,
@@ -228,9 +240,37 @@ const VaultThumb: React.FC<{
 
 export const VaultPage: React.FC = () => {
   const { user, language, t, refreshSession, beginFilePicker, endFilePicker } = useApp();
+  const [initialPickerDraft] = useState<{
+    vaultToken?: string;
+    editorOpen?: boolean;
+    editingItem?: VaultItem | null;
+    formTitle?: string;
+    formCategory?: VaultCategory;
+    formDocNumber?: string;
+    formIssuer?: string;
+    formIssueDate?: string;
+    formExpiryDate?: string;
+    formNotes?: string;
+    formFavorite?: boolean;
+    removeExistingFile?: boolean;
+    expiresAt?: number;
+  } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem(VAULT_PICKER_DRAFT_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(VAULT_PICKER_DRAFT_KEY);
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= Date.now()) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
   const [hasVaultPin, setHasVaultPin] = useState<boolean>(Boolean(user?.hasVaultPin));
   const [checkingStatus, setCheckingStatus] = useState(true);
-  const [vaultToken, setVaultToken] = useState<string | null>(null);
+  const [vaultToken, setVaultToken] = useState<string | null>(() => initialPickerDraft?.vaultToken || null);
 
   // Setup / Unlock / Reset PIN states
   const [setupPin, setSetupPin] = useState('');
@@ -255,18 +295,22 @@ export const VaultPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   // Add / Edit Modal
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<VaultItem | null>(null);
-  const [formTitle, setFormTitle] = useState('');
-  const [formCategory, setFormCategory] = useState<VaultCategory>('certificate');
-  const [formDocNumber, setFormDocNumber] = useState('');
-  const [formIssuer, setFormIssuer] = useState('');
-  const [formIssueDate, setFormIssueDate] = useState('');
-  const [formExpiryDate, setFormExpiryDate] = useState('');
-  const [formNotes, setFormNotes] = useState('');
-  const [formFavorite, setFormFavorite] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(() => Boolean(initialPickerDraft?.editorOpen));
+  const [editingItem, setEditingItem] = useState<VaultItem | null>(() => initialPickerDraft?.editingItem || null);
+  const [formTitle, setFormTitle] = useState(() => initialPickerDraft?.formTitle || '');
+  const [formCategory, setFormCategory] = useState<VaultCategory>(
+    () => initialPickerDraft?.formCategory || 'certificate'
+  );
+  const [formDocNumber, setFormDocNumber] = useState(() => initialPickerDraft?.formDocNumber || '');
+  const [formIssuer, setFormIssuer] = useState(() => initialPickerDraft?.formIssuer || '');
+  const [formIssueDate, setFormIssueDate] = useState(() => initialPickerDraft?.formIssueDate || '');
+  const [formExpiryDate, setFormExpiryDate] = useState(() => initialPickerDraft?.formExpiryDate || '');
+  const [formNotes, setFormNotes] = useState(() => initialPickerDraft?.formNotes || '');
+  const [formFavorite, setFormFavorite] = useState(() => Boolean(initialPickerDraft?.formFavorite));
   const [formFile, setFormFile] = useState<VaultFileDraft | null>(null);
-  const [removeExistingFile, setRemoveExistingFile] = useState(false);
+  const [removeExistingFile, setRemoveExistingFile] = useState(
+    () => Boolean(initialPickerDraft?.removeExistingFile)
+  );
   const [optimizingFile, setOptimizingFile] = useState(false);
   const [savingItem, setSavingItem] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -320,6 +364,11 @@ export const VaultPage: React.FC = () => {
   };
 
   const lockVault = useCallback(() => {
+    try {
+      sessionStorage.removeItem(VAULT_PICKER_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
     setVaultToken(null);
     setItems([]);
     setPreviewItem(null);
@@ -564,6 +613,11 @@ export const VaultPage: React.FC = () => {
     } finally {
       setOptimizingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+      try {
+        sessionStorage.removeItem(VAULT_PICKER_DRAFT_KEY);
+      } catch {
+        // ignore
+      }
       endFilePicker();
     }
   };
@@ -1539,15 +1593,39 @@ export const VaultPage: React.FC = () => {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/jpeg,image/jpg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.txt"
+                  accept="image/jpeg,image/jpg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.jpg,.jpeg,.jfif,.png,.webp,.pdf,.doc,.docx,.txt"
                   onChange={handleFileChange}
-                  className="hidden"
+                  className="sr-only"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       beginFilePicker();
+                      try {
+                        if (vaultToken) {
+                          sessionStorage.setItem(
+                            VAULT_PICKER_DRAFT_KEY,
+                            JSON.stringify({
+                              vaultToken,
+                              editorOpen: true,
+                              editingItem,
+                              formTitle,
+                              formCategory,
+                              formDocNumber,
+                              formIssuer,
+                              formIssueDate,
+                              formExpiryDate,
+                              formNotes,
+                              formFavorite,
+                              removeExistingFile,
+                              expiresAt: Date.now() + 10 * 60 * 1000,
+                            })
+                          );
+                        }
+                      } catch {
+                        // ignore storage restrictions
+                      }
                       fileInputRef.current?.click();
                     }}
                     disabled={optimizingFile}

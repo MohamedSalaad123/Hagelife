@@ -1088,7 +1088,7 @@ export const SettingsPage: React.FC = () => {
               <Upload className="h-4 w-4 text-[#D6A84B]" />
               <span>{t.settings.restoreBackup}</span>
             </button>
-            <input ref={fileInputRef} type="file" accept=".json,application/json" onChange={handleRestoreFile} className="hidden" />
+            <input ref={fileInputRef} type="file" accept=".json,application/json" onChange={handleRestoreFile} className="sr-only" />
 
             <button
               type="button"

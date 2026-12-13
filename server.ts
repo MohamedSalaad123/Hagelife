@@ -27,7 +27,15 @@ async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '5mb' }));
+  const defaultJsonParser = express.json({ limit: '5mb' });
+  const vaultJsonParser = express.json({ limit: '15mb' });
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/vault')) {
+      vaultJsonParser(req, res, next);
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   app.get('/api/health-check', (_req, res) => {
     res.json({ ok: true, timezone: 'Africa/Mogadishu' });
@@ -53,7 +61,22 @@ async function startServer() {
   app.use('/api/nutrition', nutritionRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/notifications', notificationsRouter);
-  app.use('/api/vault', express.json({ limit: '15mb' }), vaultRouter);
+  app.use('/api/vault', vaultRouter);
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && typeof err === 'object' && 'type' in err) {
+      const errType = (err as { type?: string }).type;
+      if (errType === 'entity.too.large') {
+        res.status(413).json({ error: 'Uploaded file payload is too large. Maximum file size is 8 MB.' });
+        return;
+      }
+      if (errType === 'entity.parse.failed') {
+        res.status(400).json({ error: 'Invalid JSON request body.' });
+        return;
+      }
+    }
+    next(err);
+  });
 
   const distPath = path.resolve(process.cwd(), 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distPath);
