@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiRequest, setAuthToken } from '../lib/api.ts';
 import { authenticatePlatformBiometric, enrollPlatformBiometric } from '../lib/biometric.ts';
 import { getBrowserTimezone } from '../lib/format.ts';
@@ -40,6 +40,8 @@ interface AppContextValue {
   removeBiometric: () => Promise<void>;
   refreshSession: () => Promise<void>;
   updateSettings: (partial: Partial<UserSettings>) => Promise<UserSettings>;
+  beginFilePicker: () => void;
+  endFilePicker: () => void;
 }
 
 const LOCK_STORAGE_KEY = 'hagelife_app_locked';
@@ -107,6 +109,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ...DEFAULT_SETTINGS, theme: savedTheme, language: savedLang };
   });
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const filePickerActiveUntilRef = useRef<number>(0);
+  const pickerGraceTimerRef = useRef<number | null>(null);
+
+  const clearPickerGraceTimer = useCallback(() => {
+    if (pickerGraceTimerRef.current !== null) {
+      window.clearTimeout(pickerGraceTimerRef.current);
+      pickerGraceTimerRef.current = null;
+    }
+  }, []);
+
+  const beginFilePicker = useCallback(() => {
+    clearPickerGraceTimer();
+    filePickerActiveUntilRef.current = Date.now() + 5 * 60 * 1000;
+  }, [clearPickerGraceTimer]);
+
+  const endFilePicker = useCallback(
+    (delayMs = 800) => {
+      clearPickerGraceTimer();
+      if (filePickerActiveUntilRef.current <= Date.now()) {
+        filePickerActiveUntilRef.current = 0;
+        return;
+      }
+      pickerGraceTimerRef.current = window.setTimeout(() => {
+        filePickerActiveUntilRef.current = 0;
+        pickerGraceTimerRef.current = null;
+      }, delayMs);
+    },
+    [clearPickerGraceTimer]
+  );
+
+  const finishFilePicker = useCallback(() => {
+    endFilePicker(800);
+  }, [endFilePicker]);
+
+  useEffect(() => {
+    const onDocumentClickCapture = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target instanceof HTMLInputElement && target.type === 'file') {
+        beginFilePicker();
+      }
+    };
+
+    const onDocumentFileFinish = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target instanceof HTMLInputElement && target.type === 'file') {
+        endFilePicker(800);
+      }
+    };
+
+    const onWindowReturn = () => {
+      if (Date.now() < filePickerActiveUntilRef.current) {
+        // Mobile browsers fire focus/visible before input.onchange; keep a brief grace window
+        // and re-arm auto-lock automatically even if the user canceled without firing 'cancel'.
+        endFilePicker(2500);
+      }
+    };
+
+    const onVisibilityReturn = () => {
+      if (document.visibilityState === 'visible') {
+        onWindowReturn();
+      }
+    };
+
+    document.addEventListener('click', onDocumentClickCapture, true);
+    document.addEventListener('change', onDocumentFileFinish, true);
+    document.addEventListener('cancel', onDocumentFileFinish, true);
+    window.addEventListener('focus', onWindowReturn);
+    document.addEventListener('visibilitychange', onVisibilityReturn);
+
+    return () => {
+      document.removeEventListener('click', onDocumentClickCapture, true);
+      document.removeEventListener('change', onDocumentFileFinish, true);
+      document.removeEventListener('cancel', onDocumentFileFinish, true);
+      window.removeEventListener('focus', onWindowReturn);
+      document.removeEventListener('visibilitychange', onVisibilityReturn);
+      clearPickerGraceTimer();
+    };
+  }, [beginFilePicker, endFilePicker, clearPickerGraceTimer]);
 
   useEffect(() => {
     applyThemeClass(settings.theme);
@@ -220,6 +300,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!user || settings.autoLockOnLeave === false) return;
 
     const handleLeave = () => {
+      if (Date.now() < filePickerActiveUntilRef.current) {
+        return;
+      }
+
       if (settings.autoLockMode === 'logout') {
         try {
           localStorage.removeItem(LOCK_STORAGE_KEY);
@@ -372,6 +456,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeBiometric,
         refreshSession,
         updateSettings,
+        beginFilePicker,
+        endFilePicker: finishFilePicker,
       }}
     >
       {children}

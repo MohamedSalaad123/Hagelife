@@ -97,7 +97,7 @@ function writeOfflineQueue(ops: OfflineTasbihOp[]) {
 }
 
 export const WorshipPage: React.FC = () => {
-  const { settings, language, t, updateSettings } = useApp();
+  const { settings, language, t, updateSettings, beginFilePicker, endFilePicker } = useApp();
   const { isAdhanPlaying, playTestAdhan, stopAdhanNow } = useNotifications();
   const isOnline = useOnlineStatus();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -565,9 +565,9 @@ export const WorshipPage: React.FC = () => {
   };
 
   const handleCustomAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
     try {
+      const file = e.target.files?.[0];
+      if (!file) return;
       await saveCustomAdhanBlob(file);
       setHasCustomAudio(true);
       await updateAdhanPrefs({ tone: 'custom', soundEnabled: true });
@@ -575,6 +575,7 @@ export const WorshipPage: React.FC = () => {
       setError((err as Error).message);
     } finally {
       if (customAudioInputRef.current) customAudioInputRef.current.value = '';
+      endFilePicker();
     }
   };
 
@@ -1316,7 +1317,10 @@ export const WorshipPage: React.FC = () => {
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => customAudioInputRef.current?.click()}
+                        onClick={() => {
+                          beginFilePicker();
+                          customAudioInputRef.current?.click();
+                        }}
                         className="flex-1 min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
                       >
                         <Upload className="h-3.5 w-3.5 text-[#D6A84B]" />

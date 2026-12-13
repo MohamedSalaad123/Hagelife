@@ -39,6 +39,7 @@ interface VaultFileDraft {
 
 const ACCEPTED_MIME_TYPES = new Set([
   'image/jpeg',
+  'image/jpg',
   'image/png',
   'image/webp',
   'image/gif',
@@ -49,6 +50,28 @@ const ACCEPTED_MIME_TYPES = new Set([
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
+
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
+function resolveFileMimeType(file: File): string {
+  const raw = (file.type || '').trim().toLowerCase();
+  if (raw === 'image/jpg') return 'image/jpeg';
+  if (raw && raw !== 'application/octet-stream') return raw;
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  return EXT_TO_MIME[ext] || raw || 'application/octet-stream';
+}
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '';
@@ -77,7 +100,7 @@ function fileToDataUrl(file: File): Promise<string> {
 }
 
 async function optimizeImageIfNeeded(file: File): Promise<VaultFileDraft> {
-  const mime = (file.type || 'application/octet-stream').toLowerCase();
+  const mime = resolveFileMimeType(file);
   const canCanvasCompress =
     (mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp') &&
     file.size > 1.5 * 1024 * 1024;
@@ -94,13 +117,17 @@ async function optimizeImageIfNeeded(file: File): Promise<VaultFileDraft> {
 
   try {
     const objectUrl = URL.createObjectURL(file);
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image load failed'));
-      el.src = objectUrl;
-    });
-    URL.revokeObjectURL(objectUrl);
+    let img: HTMLImageElement;
+    try {
+      img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image load failed'));
+        el.src = objectUrl;
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
 
     const maxDim = 2048;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
@@ -200,7 +227,7 @@ const VaultThumb: React.FC<{
 };
 
 export const VaultPage: React.FC = () => {
-  const { user, language, t, refreshSession } = useApp();
+  const { user, language, t, refreshSession, beginFilePicker, endFilePicker } = useApp();
   const [hasVaultPin, setHasVaultPin] = useState<boolean>(Boolean(user?.hasVaultPin));
   const [checkingStatus, setCheckingStatus] = useState(true);
   const [vaultToken, setVaultToken] = useState<string | null>(null);
@@ -505,22 +532,22 @@ export const VaultPage: React.FC = () => {
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setVaultError(null);
-
-    const mime = (file.type || '').toLowerCase();
-    if (mime && !ACCEPTED_MIME_TYPES.has(mime)) {
-      setVaultError(
-        language === 'so'
-          ? 'Nooca faylkan lama oggola. Soo geli sawir (JPG, PNG, WEBP) ama PDF / Word.'
-          : 'Unsupported file type. Upload JPG, PNG, WEBP, PDF, TXT, or DOC/DOCX.'
-      );
-      return;
-    }
-
-    setOptimizingFile(true);
     try {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      setVaultError(null);
+
+      const mime = resolveFileMimeType(file);
+      if (!ACCEPTED_MIME_TYPES.has(mime)) {
+        setVaultError(
+          language === 'so'
+            ? 'Nooca faylkan lama oggola. Soo geli sawir (JPG, PNG, WEBP) ama PDF / Word.'
+            : 'Unsupported file type. Upload JPG, PNG, WEBP, PDF, TXT, or DOC/DOCX.'
+        );
+        return;
+      }
+
+      setOptimizingFile(true);
       const prepared = await optimizeImageIfNeeded(file);
       if (prepared.size > 8 * 1024 * 1024) {
         setVaultError(
@@ -537,6 +564,7 @@ export const VaultPage: React.FC = () => {
     } finally {
       setOptimizingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+      endFilePicker();
     }
   };
 
@@ -1511,14 +1539,17 @@ export const VaultPage: React.FC = () => {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.doc,.docx,.txt"
+                  accept="image/jpeg,image/jpg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.txt"
                   onChange={handleFileChange}
                   className="hidden"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      beginFilePicker();
+                      fileInputRef.current?.click();
+                    }}
                     disabled={optimizingFile}
                     className="min-h-[42px] inline-flex items-center gap-2 rounded-xl border border-dashed border-[#16A37A]/60 bg-[#16A37A]/8 hover:bg-[#16A37A]/15 px-4 py-2 text-xs font-semibold text-[#16A37A] transition-colors"
                   >

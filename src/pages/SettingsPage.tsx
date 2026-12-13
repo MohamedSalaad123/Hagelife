@@ -44,6 +44,8 @@ export const SettingsPage: React.FC = () => {
     enrollBiometric,
     removeBiometric,
     logout,
+    beginFilePicker,
+    endFilePicker,
   } = useApp();
   const navigate = useNavigate();
   const {
@@ -298,9 +300,9 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
     try {
+      const file = e.target.files?.[0];
+      if (!file) return;
       const text = await file.text();
       const parsed = JSON.parse(text);
       await apiRequest('/api/settings/restore', {
@@ -313,6 +315,7 @@ export const SettingsPage: React.FC = () => {
       setError((err as Error).message);
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
+      endFilePicker();
     }
   };
 
@@ -1076,7 +1079,10 @@ export const SettingsPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                beginFilePicker();
+                fileInputRef.current?.click();
+              }}
               className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               <Upload className="h-4 w-4 text-[#D6A84B]" />
